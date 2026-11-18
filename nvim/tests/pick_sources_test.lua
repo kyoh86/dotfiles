@@ -40,14 +40,6 @@ local function check()
       end
     elseif argv[1] == "tmux" then
       text = "$1\tsession\t1\n"
-    elseif vim.fs.basename(argv[1]) == "pick-services" then
-      if argv[2] == "docbase" then
-        text = vim.json.encode({ { id = 1, title = "post", body = "body" } })
-      elseif argv[3] == "notes" then
-        text = vim.json.encode({ { _id = "note:1", title = "note", body = "body", bookId = "book:1", tags = { "tag:1" }, status = "active" } })
-      else
-        text = vim.json.encode({ { _id = "book:1", name = "fixture" } })
-      end
     elseif argv[1] == "git" then
       if vim.list_contains(argv, "status") then
         text = "R  new name.txt\0old name.txt\0?? untracked.txt\0"
@@ -65,6 +57,17 @@ local function check()
   end
   vim.ui.input = function(_, on_input)
     on_input("fixture")
+  end
+  require("kyoh86.lib.service_documents").request = function(route, resource, _, callback)
+    local items
+    if route.service == "docbase" then
+      items = { { id = 1, title = "post", body = "body" } }
+    elseif resource == "notes" then
+      items = { { _id = "note:1", title = "note", body = "body", bookId = "book:1", tags = { "tag:1" }, status = "active" } }
+    else
+      items = { { _id = "book:1", name = "fixture" } }
+    end
+    callback(nil, items)
   end
   local count = 0
   for _, name in ipairs({

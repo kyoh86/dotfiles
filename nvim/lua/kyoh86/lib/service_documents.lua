@@ -1,27 +1,10 @@
 local M = {}
 local documents = {}
 
-function M.command(service, resource)
-  return { require("kyoh86.lib.dotfiles_tool")("pick-services"), service, resource }
-end
+local api = require("kyoh86.lib.service.api")
 
-local function request(route, resource, payload)
-  local command = M.command(route.service, resource)
-  if route.domain then
-    vim.list_extend(command, { "--domain", route.domain })
-  end
-  if route.id then
-    vim.list_extend(command, { "--id", route.id })
-  end
-  if route.template then
-    vim.list_extend(command, { "--template", route.template })
-  end
-  local result = vim.system(command, { stdin = payload and vim.json.encode(payload) or nil }):wait()
-  if result.code ~= 0 then
-    local message = vim.trim(result.stderr or "")
-    error(message ~= "" and message or (route.service .. ": " .. resource .. " failed"), 0)
-  end
-  return vim.json.decode(result.stdout)
+function M.request(route, resource, payload, callback)
+  return api.request(route, resource, payload, callback)
 end
 
 local function route_for(uri)
@@ -138,85 +121,128 @@ local function set_metadata(buf, route, metadata)
 end
 
 local function read(buf, name)
+  local old = documents[buf]
+  if old and old.saving then
+    error("Wait for the service save before reloading", 0)
+  end
+  if old and old.cancel then
+    old.cancel()
+  end
+  local route = route_for(name)
+  local document = { route = route }
+  documents[buf] = document
   local options = vim.bo[buf]
   options.buftype, options.swapfile, options.bufhidden = "acwrite", false, "hide"
-  local route = route_for(name)
-  local result = request(route, "read")
-  local lines = render(route, result.fields)
-  options.modifiable, options.readonly = true, false
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  options.modified = false
-  documents[buf] = { route = route, original = result.fields }
-  if route.service == "inkdrop" then
-    set_metadata(buf, route, result.metadata)
-    options.filetype = "inkdrop_note.markdown"
-  else
-    options.filetype = route.id and "docbase_post.markdown" or "docbase_new_post.markdown"
-  end
+  options.modifiable, options.readonly = false, true
+  document.cancel = M.request(route, "read", nil, function(err, result)
+    if documents[buf] ~= document or not vim.api.nvim_buf_is_valid(buf) then
+      return
+    end
+    document.cancel = nil
+    if err then
+      vim.notify(err, vim.log.levels.ERROR)
+      return
+    end
+    options.modifiable, options.readonly = true, false
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, render(route, result.fields))
+    options.modified = false
+    document.original = result.fields
+    if route.service == "inkdrop" then
+      set_metadata(buf, route, result.metadata)
+      options.filetype = "inkdrop_note.markdown"
+    else
+      options.filetype = route.id and "docbase_post.markdown" or "docbase_new_post.markdown"
+    end
+  end)
 end
 
 local function write(buf)
   local document = documents[buf]
-  if not document then
-    error("Reload the document before saving", 0)
+  if not document or not document.original then
+    error("Wait for the document to load before saving", 0)
+  end
+  if document.saving then
+    error("A service save is already in progress", 0)
+  end
+  if document.uncertain then
+    error("Creation result is unknown; check DocBase before creating another post", 0)
   end
   local route = document.route
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   local fields = route.service == "docbase" and parse_docbase(lines) or parse_inkdrop(lines)
-  local result = request(route, "write", { fields = fields, original = document.original })
-  document.original = result.fields
-  if result.metadata then
-    set_metadata(buf, route, result.metadata)
-  end
-  if route.service == "docbase" and not route.id then
-    -- Keep the new ID even if the canonical URI already has a buffer.
-    route.id, route.template = result.id, nil
-    local name = "docbase://post;domain=" .. route.domain .. "&postId=" .. route.id
-    local ok = pcall(vim.api.nvim_buf_set_name, buf, name)
-    if not ok then
-      vim.notify("DocBase post saved as " .. name, vim.log.levels.WARN)
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+  document.saving = true
+  -- Keep modified until the exact submitted contents have been acknowledged.
+  vim.bo[buf].modified = true
+  document.cancel = M.request(route, "write", { fields = fields, original = document.original }, function(err, result)
+    if documents[buf] ~= document or not vim.api.nvim_buf_is_valid(buf) then
+      return
     end
-    vim.bo[buf].filetype = "docbase_post.markdown"
-  end
-  if not vim.deep_equal(fields, result.fields) then
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, render(route, result.fields))
-  end
-  vim.bo[buf].modified = false
+    document.cancel, document.saving = nil, false
+    if err then
+      -- A lost create response may already have created a post. Never silently duplicate it.
+      if result and result.uncertain then
+        document.uncertain = true
+      end
+      vim.notify(err, vim.log.levels.ERROR)
+      return
+    end
+    document.original = result.fields
+    if result.metadata then
+      set_metadata(buf, route, result.metadata)
+    end
+    if route.service == "docbase" and not route.id then
+      route.id, route.template = result.id, nil
+      local name = "docbase://post;domain=" .. route.domain .. "&postId=" .. route.id
+      if not pcall(vim.api.nvim_buf_set_name, buf, name) then
+        vim.notify("DocBase saved; canonical URI is already open", vim.log.levels.WARN)
+      end
+      vim.bo[buf].filetype = "docbase_post.markdown"
+    end
+    if vim.api.nvim_buf_get_changedtick(buf) == tick then
+      if not vim.deep_equal(fields, result.fields) then
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, render(route, result.fields))
+      end
+      vim.bo[buf].modified = false
+    end
+    vim.notify("Service document saved")
+  end)
 end
 
 function M.inkdrop_metadata(buf, action, value)
   local document = documents[buf]
-  if not document or document.route.service ~= "inkdrop" then
+  if not document or not document.original or document.route.service ~= "inkdrop" then
     vim.notify("Inkdrop ノートを開いてから実行してください", vim.log.levels.WARN)
     return
   end
-  local ok, result = pcall(request, document.route, "metadata", { action = action, value = value })
-  if ok then
-    set_metadata(buf, document.route, result.metadata)
-  else
-    vim.notify(result, vim.log.levels.ERROR)
+  if document.saving then
+    vim.notify("A service save is already in progress", vim.log.levels.WARN)
+    return
   end
+  document.saving = true
+  document.cancel = M.request(document.route, "metadata", { action = action, value = value }, function(err, result)
+    if documents[buf] ~= document or not vim.api.nvim_buf_is_valid(buf) then
+      return
+    end
+    document.cancel, document.saving = nil, false
+    if err then
+      vim.notify(err, vim.log.levels.ERROR)
+    else
+      set_metadata(buf, document.route, result.metadata)
+    end
+  end)
 end
 
 local function setup_login()
-  vim.api.nvim_create_user_command("DocbaseLogin", function()
-    local domain = vim.fn.input("DocBase domain: ", "wacul")
-    if domain == "" then
-      return
-    end
-    local token = vim.fn.inputsecret("DocBase token: ")
-    if token ~= "" then
-      request({ service = "docbase", domain = domain }, "login", { token = token })
-    end
-  end, {})
-  vim.api.nvim_create_user_command("InkdropLogin", function()
-    local base = vim.fn.input("Inkdrop URL: ", "http://127.0.0.1:19840")
-    local username = base ~= "" and vim.fn.input("Inkdrop username: ") or ""
-    local password = username ~= "" and vim.fn.inputsecret("Inkdrop password: ") or ""
-    if password ~= "" then
-      request({ service = "inkdrop" }, "login", { baseUrl = base, username = username, password = password })
-    end
-  end, {})
+  require("kyoh86.lib.service.auth").setup()
+  for command, service in pairs({ DocbaseLogin = "docbase", InkdropLogin = "inkdrop" }) do
+    vim.api.nvim_create_user_command(command, function()
+      local config = require("kyoh86.lib.service.config").get()
+      M.request({ service = service, domain = config.docbase.domain }, service == "docbase" and "posts" or "notes", nil, function(err)
+        vim.notify(err or "1Password authentication succeeded", err and vim.log.levels.ERROR or vim.log.levels.INFO)
+      end)
+    end, { desc = "Verify configured 1Password service credentials without storing them" })
+  end
 end
 
 function M.setup()
@@ -239,7 +265,21 @@ function M.setup()
   vim.api.nvim_create_autocmd({ "BufUnload", "BufWipeout" }, {
     group = group,
     callback = function(event)
+      local document = documents[event.buf]
       documents[event.buf] = nil
+      if document and document.cancel then
+        document.cancel()
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("QuitPre", {
+    group = group,
+    callback = function()
+      for buf, document in pairs(documents) do
+        if document.saving and vim.api.nvim_buf_is_valid(buf) then
+          error("Wait for the service save before quitting; use :bdelete! to explicitly discard the buffer", 0)
+        end
+      end
     end,
   })
   setup_login()

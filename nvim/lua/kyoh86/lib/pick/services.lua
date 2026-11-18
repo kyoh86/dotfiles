@@ -6,17 +6,32 @@ local function open_uri(item)
   vim.cmd.edit(vim.fn.fnameescape(item.path))
 end
 
+local function service_picker(name, service, resource, decode, opts)
+  P.start(name, function(update)
+    local config = require("kyoh86.lib.service.config").get()
+    documents.request({ service = service, domain = config.docbase.domain }, resource, nil, function(err, items)
+      if err then
+        vim.notify(err, vim.log.levels.ERROR)
+        update({})
+      else
+        update(decode(items))
+      end
+    end)
+  end, opts)
+end
+
 local function docbase(template)
-  P.cli("DocBase " .. (template and "templates" or "posts"), documents.command("docbase", template and "templates" or "posts"), function(text)
+  service_picker("DocBase " .. (template and "templates" or "posts"), "docbase", template and "templates" or "posts", function(posts)
+    local domain = require("kyoh86.lib.service.config").get().docbase.domain
     return vim.tbl_map(function(post)
-      local params = "domain=wacul&" .. (template and "template=" or "postId=") .. post.id
+      local params = "domain=" .. domain .. "&" .. (template and "template=" or "postId=") .. post.id
       return {
         text = (post.updated_at or post.created_at or "") .. " " .. post.title,
         path = "docbase://" .. (template and "new-post;" or "post;") .. params,
-        url = post.url or ("https://wacul.docbase.io/posts/" .. post.id),
+        url = post.url or ("https://" .. domain .. ".docbase.io/posts/" .. post.id),
         body = post.body,
       }
-    end, P.json(text))
+    end, posts)
   end, {
     choose = open_uri,
     preview = function(buf, item)
@@ -28,9 +43,9 @@ end
 
 function M.inkdrop_notes(filter)
   filter = filter or {}
-  P.cli("Inkdrop notes", documents.command("inkdrop", "notes"), function(text)
+  service_picker("Inkdrop notes", "inkdrop", "notes", function(notes)
     local entries = {}
-    for _, note in ipairs(P.json(text)) do
+    for _, note in ipairs(notes) do
       if (not filter.book or filter.book == note.bookId) and (not filter.tag or vim.list_contains(note.tags or {}, filter.tag)) and (not filter.status or filter.status == (note.status or "none")) and (not filter.pinned or note.pinned) then
         entries[#entries + 1] = {
           text = note.title or "(untitled)",
@@ -66,10 +81,10 @@ local function inkdrop_metadata(kind)
       end,
     }
   end
-  P.cli("Inkdrop " .. kind, documents.command("inkdrop", kind), function(text)
+  service_picker("Inkdrop " .. kind, "inkdrop", kind, function(items)
     return vim.tbl_map(function(entry)
       return { text = entry.name, id = entry._id }
-    end, P.json(text))
+    end, items)
   end, {
     choose = function(item)
       M.inkdrop_notes({ [kind == "books" and "book" or "tag"] = item.id })
