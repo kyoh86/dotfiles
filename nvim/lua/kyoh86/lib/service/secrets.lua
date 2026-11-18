@@ -8,6 +8,7 @@ function M.new(opts)
     assert(type(opts[name]) == "number" and opts[name] > 0, "Invalid " .. name)
   end
   local cache, pending, generations = {}, {}, {}
+  local epoch = 0
   local clock = opts.clock or function()
     return vim.uv.hrtime() / 1000000
   end
@@ -42,6 +43,7 @@ function M.new(opts)
     if account or ref then
       stop(key(account, ref), "Secret request cleared")
     else
+      epoch = epoch + 1
       local keys = vim.tbl_keys(vim.tbl_extend("force", cache, pending))
       for _, k in ipairs(keys) do
         stop(k, "Secret request cleared")
@@ -61,9 +63,9 @@ function M.new(opts)
     if entry and now - entry.used < opts.idle_ms and now - entry.created < opts.max_ms then
       entry.used = now
       local value = entry.value
-      local generation = generations[k]
+      local generation, current_epoch = generations[k], epoch
       vim.schedule(function()
-        if generations[k] ~= generation then
+        if generations[k] ~= generation or epoch ~= current_epoch then
           deliver("Secret request cleared")
         else
           deliver(nil, value)

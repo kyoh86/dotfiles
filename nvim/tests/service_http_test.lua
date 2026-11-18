@@ -1,5 +1,13 @@
 vim.opt.rtp:prepend(vim.fn.fnamemodify("nvim", ":p"))
 local http = require("kyoh86.lib.service.http")
+local system = vim.system
+vim.system = function(args, opts, callback)
+  if args[1] == "curl" then
+    assert(vim.deep_equal(args, { "curl", "--disable", "--config", "-" }))
+    assert(not table.concat(args, " "):find("dummy", 1, true))
+  end
+  return system(args, opts, callback)
+end
 local port
 local server = vim.system({ "python3", "-u", "nvim/tests/service_http_fixture.py" }, {
   stdout = function(_, data)

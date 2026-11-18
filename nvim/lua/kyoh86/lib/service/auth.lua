@@ -14,6 +14,12 @@ local function current()
 end
 function M.get(ref, callback)
   local store, config = current()
+  if type(ref) ~= "string" or ref:match("^op://CONFIGURE/") then
+    vim.schedule(function()
+      callback("Configure the service secret reference in vim.g.service_documents")
+    end)
+    return function() end
+  end
   local ok, cancel = pcall(store.get, config.account, ref, callback)
   if not ok then
     vim.schedule(function()
