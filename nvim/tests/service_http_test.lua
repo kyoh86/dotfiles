@@ -1,5 +1,5 @@
 vim.opt.rtp:prepend(vim.fn.fnamemodify("nvim", ":p"))
-local http = require("kyoh86.lib.service.http")
+local http = require("kyoh86.lib.http")
 local system = vim.system
 vim.system = function(args, opts, callback)
   if args[1] == "curl" then

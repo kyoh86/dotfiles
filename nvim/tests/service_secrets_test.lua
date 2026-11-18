@@ -1,6 +1,6 @@
 vim.opt.rtp:prepend(vim.fn.fnamemodify("nvim", ":p"))
 local now, calls, jobs = 0, 0, {}
-local client = require("kyoh86.lib.service.secrets").new({
+local client = require("kyoh86.lib.onepassword.secrets").new({
   clock = function()
     return now
   end,
