@@ -100,19 +100,57 @@ Zenn リポジトリでは :ZennDevNewArticle または <leader>zna で記事を
 GitHubリポジトリ検索は picker メニューから起動する。DduSources / DduFilters /
 DduKinds は従来名のまま gh による検索として残す。
 
-DocBase/Inkdropの一覧取得・読み書きはGo製の pick-services を使う。
-既存環境では次のコマンドでビルドする。実行時はビルド済みバイナリを使う。
->sh
-  make -C "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles-tool" dest/pick-services
+DocBase/Inkdropの一覧取得・読み書きはLuaの非同期APIクライアントを使う。
+Inkdropは部分更新APIに対応したv6以降を使う。
+HTTP通信はcurl、秘密の取得は公式1Password CLIを使う。curlには設定と
+認証ヘッダーを標準入力で渡し、プロセス引数や一時ファイルには置かない。
+自動再試行とリダイレクト追従は行わない。Neovim 0.11以上が必要。
+
+設定は vim.g.service_documents に置く。秘密の値ではなく参照だけを指定する。
+>lua
+  vim.g.service_documents = {
+    command = "op", -- WSLではop.exe。PATH外のWinGet版も自動検出する
+    account = "my.1password.com",
+    docbase = { domain = "wacul", token = "op://CONFIGURE/DocBase/API-Token" },
+    inkdrop = {
+      url = "http://127.0.0.1:19840",
+      username = "op://Personal/Inkdrop/LocalServer/UserName",
+      password = "op://Personal/Inkdrop/LocalServer/Password",
+    },
+    idle_ms = 600000, max_ms = 3600000, timeout_ms = 120000,
+  }
 <
-既存のXDG_STATE_HOME配下の認証ファイルを読み、認証情報を引数に渡さない。
-未設定時や認証情報の更新には :DocbaseLogin / :InkdropLogin を使う。
+DocBaseの初期参照は仮設定。APIトークンの実際の参照へ差し替えて使う。
+WSLではWindowsの1Passwordアプリと公式CLI連携を有効にする。Linux/macOSでは
+公式opをインストールし、デスクトップ連携またはCLIのサインインを済ませる。
+:DocbaseLogin / :InkdropLogin は設定済み参照を使って接続確認する。
+トークン・パスワードの入力や旧認証ファイルへの保存は行わない。
+旧XDG_STATE_HOMEの認証ファイルは自動削除しない。移行確認後に別途削除する。
+
+秘密はNeovimプロセス内だけに保持する。最後の利用から10分、取得から最大1時間
+で破棄する。1Passwordのロックとは同期しない。:ServiceSecretsClear で全件、
+:ServiceSecretsClear op://... で個別の参照を破棄する。消去中に進行していた
+取得結果もキャッシュに戻さない。401で認証キャッシュを破棄するが、権限不足や
+読み取り専用を示す403では破棄しない。秘密はglazeへ保存しない。
+
+オフラインの検証は nvim/tests/service_*_test.lua のlive以外で実行する。
+実Inkdropの確認は次のコマンドで明示的に実行する。一時ノートを1件作成し、
+読み書き・競合・フィールド保持を確認して削除する。秘密や本文は出力しない。
+>sh
+  NVIM_SERVICE_LIVE=1 nvim --headless -u NONE -l nvim/tests/service_inkdrop_live_test.lua
+<
 
 DocBase記事、templateからの新規投稿、Inkdropノートは :write で保存する。
 DocBaseでは --- で囲んだ先頭の設定で title、scope、draft、tags、groups を
 編集できる。tags と groups は引用符付きの箇条書き、空の []、または
 JSON配列で記述する。Inkdropでは先頭の "# タイトル" 行がノート名になる。
 Inkdropのbook/tag/statusはピッカーから変更でき、本文の編集中にも適用できる。
+保存は非同期で、成功するまで未保存状態が残る。:wq は保存中に終了しないので、
+成功通知を確認してから :q する。保存中の追加編集も未保存のまま保持する。
+:bdelete! / :edit! は明示的な破棄として扱い、進行中の処理をキャンセルする。
+送信済みの要求はキャンセルしてもサーバーで反映済みの場合がある。
+新規DocBase投稿で結果不明になったら、重複投稿を防ぐため同じバッファからの
+再作成を止める。DocBase上で結果を確認し、投稿URIを開くか新規バッファを作る。
 保存に失敗したときはバッファに変更が残る。リモートとの競合時は編集内容を
 控え、:edit! で読み直してから差分を反映する。
 

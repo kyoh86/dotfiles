@@ -10,9 +10,6 @@ dest/tmux-smart-focus: tmux-smart-focus/*.go
 dest/path-shorten: path-shorten/main.go
 	go build -buildvcs=false -o dest/path-shorten ./path-shorten
 
-dest/pick-services: pick-services/*.go go.mod go.sum
-	go build -buildvcs=false -o dest/pick-services ./pick-services
-
 dest/nvim-tools: nvim-tools/*.go go.mod go.sum
 	go build -buildvcs=false -o dest/nvim-tools ./nvim-tools
 
@@ -22,5 +19,4 @@ install: \
  dest/tmux-layout-paredit \
  dest/tmux-smart-focus \
  dest/path-shorten \
- dest/pick-services \
  dest/nvim-tools
