@@ -58,9 +58,9 @@ local function check()
   vim.ui.input = function(_, on_input)
     on_input("fixture")
   end
-  require("kyoh86.lib.service_documents").request = function(route, resource, _, callback)
+  local function service_request(service, _, resource, _, callback)
     local items
-    if route.service == "docbase" then
+    if service == "docbase" then
       items = { { id = 1, title = "post", body = "body" } }
     elseif resource == "notes" then
       items = { { _id = "note:1", title = "note", body = "body", bookId = "book:1", tags = { "tag:1" }, status = "active" } }
@@ -68,6 +68,11 @@ local function check()
       items = { { _id = "book:1", name = "fixture" } }
     end
     callback(nil, items)
+  end
+  for _, service in ipairs({ "docbase", "inkdrop" }) do
+    require("kyoh86.lib." .. service).request = function(...)
+      return service_request(service, ...)
+    end
   end
   local count = 0
   for _, name in ipairs({
@@ -116,10 +121,10 @@ local function check()
     end
     count = count + 1
   end
-  local Pservices = require("kyoh86.lib.pick.services")
-  Pservices.inkdrop_notes({ book = "missing" })
+  local Pservices = require("kyoh86.lib.inkdrop.picker")
+  Pservices.notes({ book = "missing" })
   assert(#captured.items == 0, "Inkdrop book filter must exclude other notes")
-  Pservices.inkdrop_notes({ tag = "tag:1", status = "active" })
+  Pservices.notes({ tag = "tag:1", status = "active" })
   assert(#captured.items == 1)
   print("PASS: " .. count .. " source fixtures; Ctrl chord checks, Git renames, gogh NDJSON, Inkdrop filters, service URIs")
 end

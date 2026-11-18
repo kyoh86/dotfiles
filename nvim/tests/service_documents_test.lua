@@ -4,15 +4,20 @@ local queue, messages = {}, {}
 vim.notify = function(message)
   messages[#messages + 1] = message
 end
-package.loaded["kyoh86.lib.service.api"] = {
-  request = function(route, resource, payload, callback)
-    local operation = { route = vim.deepcopy(route), resource = resource, payload = payload, callback = callback }
-    queue[#queue + 1] = operation
-    return function()
-      operation.cancelled = true
-    end
-  end,
-}
+local function request(service, route, resource, payload, callback)
+  local operation = { route = vim.deepcopy(route), resource = resource, payload = payload, callback = callback }
+  operation.route.service = service
+  queue[#queue + 1] = operation
+  return function()
+    operation.cancelled = true
+  end
+end
+for _, service in ipairs({ "docbase", "inkdrop" }) do
+  local client = require("kyoh86.lib." .. service)
+  client.request = function(...)
+    return request(service, ...)
+  end
+end
 local function reply(err, result)
   local operation = table.remove(queue, 1)
   assert(operation)
@@ -25,7 +30,8 @@ local function equal(expected, actual)
   assert(vim.deep_equal(expected, actual), vim.inspect({ expected, actual }))
 end
 local function check()
-  vim.cmd.runtime("lua/kyoh86/conf/service_documents.lua")
+  vim.cmd.runtime("lua/kyoh86/conf/docbase.lua")
+  vim.cmd.runtime("lua/kyoh86/conf/inkdrop.lua")
   local fields = { title = "Title", body = "Body", scope = "private", draft = true, tags = {}, groups = {} }
   vim.cmd.edit("docbase://new-post;domain=wacul&template=17")
   local buf = vim.api.nvim_get_current_buf()

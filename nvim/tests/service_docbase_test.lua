@@ -1,5 +1,5 @@
 vim.opt.rtp:prepend(vim.fn.fnamemodify("nvim", ":p"))
-local service = require("kyoh86.lib.service.docbase")
+local service = require("kyoh86.lib.docbase.api")
 local function fail(message)
   error(message, 0)
 end

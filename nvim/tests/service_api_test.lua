@@ -1,6 +1,6 @@
 vim.opt.rtp:prepend(vim.fn.fnamemodify("nvim", ":p"))
-local docbase = require("kyoh86.lib.service.docbase")
-local inkdrop = require("kyoh86.lib.service.inkdrop")
+local docbase = require("kyoh86.lib.docbase.api")
+local inkdrop = require("kyoh86.lib.inkdrop.api")
 local function fail(message)
   error(message, 0)
 end
@@ -51,9 +51,19 @@ inkdrop.run(note_request, { id = "note:x" }, "metadata", { action = "add_tag", v
 assert(vim.deep_equal(note.tags, { "tag:a", "tag:b" }) and writes == 2)
 assert(not pcall(inkdrop.run, note_request, { id = "note:x" }, "write", { fields = {}, original = {} }, fail))
 -- Drive the real coroutine orchestration with asynchronous dummy transports.
-vim.g.service_documents = { account = "dummy", docbase = { token = "op://dummy/item/token" } }
+package.loaded["kyoh86.lib.onepassword.references"] = {
+  get = function(_, _, callback)
+    vim.schedule(function()
+      callback(nil, "op://dummy/item/token")
+    end)
+    return function() end
+  end,
+  current = function()
+    return true
+  end,
+}
 local clears = 0
-package.loaded["kyoh86.lib.service.auth"] = {
+package.loaded["kyoh86.lib.onepassword"] = {
   get = function(_, callback)
     vim.schedule(function()
       callback(nil, "dummy")
@@ -66,7 +76,7 @@ package.loaded["kyoh86.lib.service.auth"] = {
 }
 local unauthorized = false
 local denied = false
-package.loaded["kyoh86.lib.service.http"] = {
+package.loaded["kyoh86.lib.http"] = {
   request = function(opts, callback)
     assert(opts.headers["X-DocBaseToken"] == "dummy")
     vim.schedule(function()
@@ -81,10 +91,10 @@ package.loaded["kyoh86.lib.service.http"] = {
     return function() end
   end,
 }
-package.loaded["kyoh86.lib.service.api"] = nil
-local api = require("kyoh86.lib.service.api")
+package.loaded["kyoh86.lib.docbase"] = nil
+local api = require("kyoh86.lib.docbase")
 local done
-api.request({ service = "docbase" }, "posts", nil, function(err, data)
+api.request({}, "posts", nil, function(err, data)
   assert(not err and #data == 0)
   done = true
 end)
@@ -92,7 +102,7 @@ assert(vim.wait(1000, function()
   return done
 end))
 unauthorized, done = true, false
-api.request({ service = "docbase" }, "posts", nil, function(err)
+api.request({}, "posts", nil, function(err)
   assert(err == "HTTP 401")
   done = true
 end)
@@ -100,7 +110,7 @@ assert(vim.wait(1000, function()
   return done
 end) and clears == 1)
 done, denied = false, true
-api.request({ service = "docbase" }, "posts", nil, function(err)
+api.request({}, "posts", nil, function(err)
   assert(err == "HTTP 403")
   done = true
 end)
@@ -108,7 +118,7 @@ assert(vim.wait(1000, function()
   return done
 end) and clears == 1)
 local cancelled
-local cancel = api.request({ service = "docbase" }, "posts", nil, function(err)
+local cancel = api.request({}, "posts", nil, function(err)
   assert(err == "Service operation cancelled")
   cancelled = true
 end)
