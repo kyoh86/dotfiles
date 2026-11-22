@@ -1,5 +1,5 @@
-"""Exercise tmux register and scrollback operations against two isolated editors."""
-from contextlib import ExitStack
+"""Exercise tmux operations against two isolated editors."""
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PASTE = ROOT / "dotfiles-tool/bin/tmux-paste-from-nvim-register"
 COPY = ROOT / "dotfiles-tool/bin/tmux-copy-to-nvim-register"
 CAPTURE = ROOT / "dotfiles-tool/bin/tmux-capture-pane-to-nvim"
+OPEN = ROOT / "dotfiles-tool/bin/tmux-open-in-nvim"
 
 
 def wait_for(check):
@@ -33,6 +34,8 @@ def run_test(tmp, stack):
     binary = tmp / "nvim-proxy"
     subprocess.run(["go", "build", "-o", binary, "./nvim-proxy"],
                    cwd=ROOT / "dotfiles-tool", check=True)
+    focus = tmp / "tmux-smart-focus"
+    subprocess.run(["go", "build", "-o", focus, "."], cwd=ROOT / "dotfiles-tool/tmux-smart-focus", check=True)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
@@ -41,6 +44,12 @@ def run_test(tmp, stack):
     (tmp / PASTE.name).symlink_to(PASTE)
     (tmp / COPY.name).symlink_to(COPY)
     (tmp / CAPTURE.name).symlink_to(CAPTURE)
+    (tmp / OPEN.name).symlink_to(OPEN)
+    gh = tmp / "gh"
+    issue = {"title": "Fixture issue", "state": "OPEN", "url": "https://github.com/owner/repo/issues/192"}
+    gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/gh-args"\n' +
+                  shlex.join(["printf", "%s\n", json.dumps(issue)]) + "\n")
+    gh.chmod(0o755)
     env = dict(PATH=f"{tmp}:/usr/bin:/bin", HOME=str(tmp), XDG_RUNTIME_DIR=str(tmp),
                SHELL="/bin/sh", TERM="xterm")
     http = build_opener(ProxyHandler({}))
@@ -67,6 +76,16 @@ def run_test(tmp, stack):
     def nvim_eval(session, expr):
         return json.loads(subprocess.check_output(
             ["nvim", "--server", tmp / f"{session}.sock", "--remote-expr", f"json_encode({expr})"], env=env))
+
+    @contextmanager
+    def control_client(session):
+        with subprocess.Popen(["tmux", "-S", tmp / "tmux.sock", "-C", "attach", "-t", session],
+                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env) as client:
+            try:
+                wait_for(lambda: tmux("list-clients", "-t", session, "-F", "#{client_name}"))
+                yield tmux("list-clients", "-t", session, "-F", "#{client_name}")
+            finally:
+                client.communicate(b"detach-client\n", timeout=3)
 
     def start_proxy():
         proc = subprocess.Popen([binary, "-port", port], env=env)
@@ -98,6 +117,9 @@ def run_test(tmp, stack):
 
     tmux("source-file", str(ROOT / "tmux/clip.conf"))
     tmux("source-file", str(ROOT / "tmux/scroll.conf"))
+    tmux("source-file", str(ROOT / "tmux/pane.conf"))
+    tmux("set-env", "-g", "PATH", env["PATH"])
+    tmux("set-option", "-g", "@smart_focus", str(focus))
     tmux("set-option", "-g", "prefix", "C-q")
 
     def verify_capture(session, other):
@@ -116,15 +138,9 @@ def run_test(tmp, stack):
         wait_for(lambda: end in tmux("capture-pane", "-p", "-t", pane))
         assert start not in tmux("capture-pane", "-p", "-t", pane)
         # An attached control client dispatches the actual prefix binding.
-        with subprocess.Popen(["tmux", "-S", tmp / "tmux.sock", "-C", "attach", "-t", session],
-                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env) as client:
-            try:
-                wait_for(lambda: tmux("list-clients", "-t", session, "-F", "#{client_name}"))
-                name = tmux("list-clients", "-t", session, "-F", "#{client_name}")
-                tmux("send-keys", "-K", "-c", name, "C-q", "`")
-                wait_for(lambda: nvim_eval(session, "bufname()").startswith(f"tmux://{pane}/"))
-            finally:
-                client.communicate(b"detach-client\n", timeout=3)
+        with control_client(session) as name:
+            tmux("send-keys", "-K", "-c", name, "C-q", "`")
+            wait_for(lambda: nvim_eval(session, "bufname()").startswith(f"tmux://{pane}/"))
         assert nvim_eval(session, "&buftype") == "terminal"
         assert nvim_eval(session, "&filetype") == "tmux-capture"
         assert Path(nvim_eval(session, "getcwd()")).resolve() == cwd.resolve()
@@ -159,6 +175,87 @@ def run_test(tmp, stack):
         other = "first" if session == "second" else "second"
         assert session not in tmux("capture-pane", "-p", "-t", other)
 
+    def verify_open():
+        cwd = tmp / "open files"
+        cwd.mkdir()
+        selected = cwd / "selected file.txt"
+        cursor_file = cwd / "under-cursor.txt"
+        selected.touch()
+        cursor_file.touch()
+        cmd = shlex.join(["printf", "%s\n", selected.name, "next: " + cursor_file.name]) + "; exec cat"
+        pane = tmux("new-window", "-dP", "-F", "#{pane_id}", "-t", "second", "-c", str(cwd), cmd)
+        wait_for(lambda: selected.name in tmux("capture-pane", "-p", "-t", pane))
+        first_buffer = nvim_eval("first", "bufname()")
+        windows = nvim_eval("second", "winnr('$')")
+        tmux("copy-mode", "-t", pane)
+        for action in ("history-top", "start-of-line", "begin-selection", "end-of-line"):
+            tmux("send-keys", "-t", pane, "-X", action)
+        tmux("send-keys", "-t", pane, "-X", "copy-pipe-and-cancel", "TMUX_PANE=#{pane_id} tmux-open-in-nvim file right")
+        wait_for(lambda: nvim_eval("second", "expand('%:p')") == str(selected))
+        assert nvim_eval("second", "winnr('$')") == windows + 1
+        tmux("copy-mode", "-t", pane)
+        for action in ("history-top", "cursor-down", "end-of-line", "cursor-left"):
+            tmux("send-keys", "-t", pane, "-X", action)
+        tabs = nvim_eval("second", "tabpagenr('$')")
+        tmux("run-shell", "-t", pane, f"TMUX_PANE={pane} {OPEN.name} file tab </dev/null")
+        assert nvim_eval("second", "expand('%:p')") == str(cursor_file)
+        assert nvim_eval("second", "tabpagenr('$')") == tabs + 1
+        assert nvim_eval("first", "bufname()") == first_buffer
+        tmux("kill-pane", "-t", pane)
+        for payload, expected in [
+            ({"target": "owner/repo#192"}, ["issue", "view", "--repo", "owner/repo", "--web", "192"]),
+            ({"line": "日本語日本語日本語日本語 other/file owner/repo", "cursor_col": 37},
+             ["repo", "view", "--web", "owner/repo"]),
+        ]:
+            assert request(editors["second"], "open", {"kind": "extra", **payload}) == (200, {"ok": True})
+            log = tmp / "gh-args"
+            wait_for(lambda: log.exists() and log.read_text().splitlines() == expected)
+        assert request(editors["second"], "open", {"kind": "other"})[0] == 400
+        assert request(editors["second"], "open", {"kind": "file", "split": "other"})[0] == 400
+        tabs = nvim_eval("second", "tabpagenr('$')")
+        assert request(editors["second"], "open", {"kind": "file", "target": "owner/repo#192", "split": "tab"})[0] == 200
+        wait_for(lambda: nvim_eval("second", "bufname()") == "github-view://" + issue["url"])
+        assert nvim_eval("second", "tabpagenr('$')") == tabs + 1
+
+    def verify_focus():
+        # Start another editor in the same session so the session PID changes.
+        address = tmp / "peer.sock"
+        command = ["nvim", "--headless", "-u", "NONE", "-i", "NONE", "--listen", str(address),
+                   "--cmd", "set rtp^=" + str(ROOT / "nvim"), "-c", "runtime plugin/nvim-proxy.lua"]
+        peer = tmux("new-window", "-dP", "-F", "#{pane_id}", "-t", "second", "exec " + shlex.join(command))
+        peer_pid = tmux("display-message", "-p", "-t", peer, "#{pane_pid}")
+        wait_for(lambda: tmux("show-env", "-t", "second", "NVIM_PID") == f"NVIM_PID={peer_pid}")
+        tmux("set-env", "-t", "second", "NVIM_SERVER_NAME", str(address))
+        nvim_eval("peer", "execute('split | wincmd j')")
+        nvim_eval("second", "execute('split')")
+        source = tmux("display-message", "-p", "-t", "second:.0", "#{pane_id}")
+        peer_win = nvim_eval("peer", "win_getid()")
+
+        def enter_from_above():
+            nvim_eval("second", "execute('wincmd j')")
+            assert nvim_eval("second", "winnr()") == 2
+            tmux("select-pane", "-t", source)
+            with control_client("second") as name:
+                tmux("send-keys", "-K", "-c", name, "C-w", "j")
+                wait_for(lambda: tmux("display-message", "-p", "-t", "second", "#{pane_id}") == editor_panes["second"])
+                wait_for(lambda: nvim_eval("second", "winnr()") == 1)
+
+        enter_from_above()
+        assert nvim_eval("peer", "win_getid()") == peer_win
+        assert request(editors["second"], "focus-edge", {"direction": "other"})[0] == 400
+        # Outside the trial the same binding still uses the direct Neovim socket.
+        tmux("set-env", "-u", "-t", "second", "NVIM_PROXY_GO_PORT")
+        tmux("set-env", "-t", "second", "NVIM_SERVER_NAME", str(tmp / "second.sock"))
+        enter_from_above()
+        tmux("set-env", "-t", "second", "NVIM_PROXY_GO_PORT", port)
+        tmux("set-option", "-p", "-t", peer, "remain-on-exit", "on")
+        subprocess.run(["nvim", "--server", address, "--remote-send", "<Cmd>qa!<CR>"], env=env, check=True)
+        wait_for(lambda: tmux("display-message", "-p", "-t", peer, "#{pane_dead}:#{@nvim_proxy_pid}") == "1:")
+        tmux("kill-pane", "-t", peer)
+        tmux("set-env", "-u", "-t", "second", "NVIM_SERVER_NAME")
+        tmux("set-env", "-t", "second", "NVIM_PID", editors["second"])
+        tmux("select-pane", "-t", source)
+
     proxy = start_proxy()  # Editors started before the proxy must also connect.
     for session in editors:
         verify_paste(session)
@@ -175,6 +272,8 @@ def run_test(tmp, stack):
     verify_copy("first", ["bravo", "another selection"])
     assert getreg(editors["second"], "c") == (200, "alpha\nend of selection\n")
     verify_capture("second", "first")
+    verify_open()
+    verify_focus()
 
     pid = editors["first"]
     tabs = nvim_eval("first", "tabpagenr('$')")
@@ -219,6 +318,8 @@ def run_test(tmp, stack):
     wait_for(lambda: getreg(editors["first"])[0] == 404)
     assert request(pid, "setreg", {"register": "c", "value": "stale"})[0] == 404
     assert request(pid, "scratch", {"text": "stale"})[0] == 404
+    assert request(pid, "open", {"kind": "file", "target": "stale.txt"})[0] == 404
+    assert request(pid, "focus-edge", {"direction": "j"})[0] == 404
     assert getreg(editors["second"], "c") == (200, "alpha\nend of selection\n")
     verify_paste("second")
     # With the trial disabled the tmux helper must still honor the legacy URL.
@@ -233,4 +334,4 @@ def run_test(tmp, stack):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, ExitStack() as stack:
         run_test(Path(tmp), stack)
-    print("PASS: tmux register and scrollback routing, reconnection and disconnect cleanup")
+    print("PASS: tmux register, scrollback, open and focus routing, reconnection and disconnect cleanup")
