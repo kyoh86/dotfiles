@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -28,12 +29,12 @@ type editor struct {
 	rpc  *rpc.Endpoint
 }
 
-func (e *editor) call(name string, args []string, result any) error {
+func (e *editor) request(method string, result any, args ...any) error {
 	// A stalled editor also stalls writes to its socket. Closing it wakes all
 	// pending requests and lets the editor register a fresh channel.
 	timeout := time.AfterFunc(rpcTimeout, func() { e.conn.Close() })
 	defer timeout.Stop()
-	return e.rpc.Call("nvim_call_function", result, name, args)
+	return e.rpc.Call(method, result, args...)
 }
 
 type proxy struct {
@@ -53,7 +54,7 @@ func (p *proxy) attach(conn net.Conn) {
 	}()
 	e := &editor{conn, endpoint}
 	var pid int
-	if err := e.call("getpid", []string{}, &pid); err != nil || pid <= 0 {
+	if err := e.request("nvim_call_function", &pid, "getpid", []string{}); err != nil || pid <= 0 {
 		return
 	}
 	if old, ok := p.editors.Swap(pid, e); ok {
@@ -95,11 +96,26 @@ func (e *editor) getreg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var value string
-	if err := e.call("getreg", []string{body.Register}, &value); err != nil {
+	if err := e.request("nvim_call_function", &value, "getreg", []string{body.Register}); err != nil {
 		reply(w, 502, "error", "Neovim register unavailable")
 		return
 	}
 	reply(w, 200, "value", value)
+}
+
+// Both a selection and a capture may include the whole tmux scrollback.
+func decodeTextRequest(w http.ResponseWriter, r *http.Request, kind string, dest any) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		reply(w, 413, "error", kind+" request too large")
+		return false
+	}
+	if err != nil || json.Unmarshal(data, dest) != nil {
+		reply(w, 400, "error", "Invalid "+strings.ToLower(kind)+" request")
+		return false
+	}
+	return true
 }
 
 func (e *editor) setreg(w http.ResponseWriter, r *http.Request) {
@@ -107,14 +123,10 @@ func (e *editor) setreg(w http.ResponseWriter, r *http.Request) {
 		Register string
 		Value    *string
 	}
-	// Selections can contain a whole tmux scrollback, including JSON escapes.
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		reply(w, 413, "error", "Register request too large")
+	if !decodeTextRequest(w, r, "Register", &body) {
 		return
 	}
-	if err != nil || json.Unmarshal(data, &body) != nil || !registerName.MatchString(body.Register) {
+	if !registerName.MatchString(body.Register) {
 		reply(w, 400, "error", "Invalid register request")
 		return
 	}
@@ -123,8 +135,30 @@ func (e *editor) setreg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var result int
-	if err := e.call("setreg", []string{body.Register, *body.Value, "v"}, &result); err != nil || result != 0 {
+	if err := e.request("nvim_call_function", &result, "setreg", []string{body.Register, *body.Value, "v"}); err != nil || result != 0 {
 		reply(w, 502, "error", "Neovim register write failed")
+		return
+	}
+	reply(w, 200, "ok", true)
+}
+
+func (e *editor) scratch(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	if !decodeTextRequest(w, r, "Scratch", &body) {
+		return
+	}
+	text, ok := body["text"].(string)
+	if !ok {
+		reply(w, 400, "error", "Invalid scratch request")
+		return
+	}
+	capture := map[string]string{"text": text}
+	for _, key := range []string{"kind", "format", "pane", "cwd", "title"} {
+		capture[key], _ = body[key].(string)
+	}
+	const openCapture = "require('kyoh86.conf.tmux_capture').open(...)"
+	if err := e.request("nvim_exec_lua", nil, openCapture, []map[string]string{capture}); err != nil {
+		reply(w, 502, "error", "Neovim could not open the capture")
 		return
 	}
 	reply(w, 200, "ok", true)
@@ -171,6 +205,7 @@ func run(port int) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /getreg", p.withEditor((*editor).getreg))
 	mux.HandleFunc("POST /setreg", p.withEditor((*editor).setreg))
+	mux.HandleFunc("POST /scratch", p.withEditor((*editor).scratch))
 	server := &http.Server{Handler: mux, ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second}
 	go func() {
 		defer httpListener.Close()
