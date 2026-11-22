@@ -103,9 +103,11 @@ func (e *editor) getreg(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, "value", value)
 }
 
-// Both a selection and a capture may include the whole tmux scrollback.
-func decodeTextRequest(w http.ResponseWriter, r *http.Request, kind string, dest any) bool {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
+// A selection or a capture may include the whole tmux scrollback.
+const maxTextBody = 64 << 20
+
+func decodeRequest(w http.ResponseWriter, r *http.Request, kind string, limit int64, dest any) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		reply(w, 413, "error", kind+" request too large")
@@ -123,7 +125,7 @@ func (e *editor) setreg(w http.ResponseWriter, r *http.Request) {
 		Register string
 		Value    *string
 	}
-	if !decodeTextRequest(w, r, "Register", &body) {
+	if !decodeRequest(w, r, "Register", maxTextBody, &body) {
 		return
 	}
 	if !registerName.MatchString(body.Register) {
@@ -144,7 +146,7 @@ func (e *editor) setreg(w http.ResponseWriter, r *http.Request) {
 
 func (e *editor) scratch(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
-	if !decodeTextRequest(w, r, "Scratch", &body) {
+	if !decodeRequest(w, r, "Scratch", maxTextBody, &body) {
 		return
 	}
 	text, ok := body["text"].(string)
@@ -206,6 +208,8 @@ func run(port int) error {
 	mux.HandleFunc("POST /getreg", p.withEditor((*editor).getreg))
 	mux.HandleFunc("POST /setreg", p.withEditor((*editor).setreg))
 	mux.HandleFunc("POST /scratch", p.withEditor((*editor).scratch))
+	mux.HandleFunc("POST /open", p.withEditor((*editor).open))
+	mux.HandleFunc("POST /focus-edge", p.withEditor((*editor).focusEdge))
 	server := &http.Server{Handler: mux, ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second}
 	go func() {
 		defer httpListener.Close()
