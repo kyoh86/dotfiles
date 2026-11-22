@@ -13,6 +13,13 @@ local inputs, jobs, cli_count, http_count = {}, {}, 0, 0
 vim.ui.input = function(opts, callback)
   inputs[#inputs + 1] = { opts = opts, callback = callback }
 end
+local next_choice, selections = 2, {}
+vim.ui.select = function(items, opts, cb)
+  assert(not opts.prompt:find("SECRET_VALUE_SENTINEL", 1, true))
+  table.insert(selections, opts.prompt)
+  cb(items[next_choice], next_choice)
+  next_choice = 2
+end
 local cli_error, http_status, hold_cli
 vim.system = function(argv, options, callback)
   assert(argv[1] == "dummy-op" and argv[2] == "read" and options.timeout == 120000)
@@ -58,6 +65,7 @@ local function flush()
   end)
 end
 local function answer(value)
+  flush()
   local input = table.remove(inputs, 1)
   assert(input)
   input.callback(value)
@@ -86,6 +94,7 @@ local function check()
     assert(not err)
     delivered[#delivered + 1] = value
   end)
+  flush()
   assert(#inputs == 1)
   cancel()
   answer(ref)
@@ -116,6 +125,7 @@ local function check()
   refs.configure(key, "Dummy", function(err)
     assert(not err)
   end)
+  flush()
   assert(inputs[1].opts.default == ref)
   answer("op://dummy/item/new-field")
   done = false
@@ -126,7 +136,7 @@ local function check()
   wait_until(function()
     return done
   end)
-  assert(cli_count == before + 1)
+  assert(cli_count == before + 2) -- validate new reference, then reload the invalidated old one
   -- Deleting/resetting references prompts again and invalidates cached credentials.
   refs.get(key, "Dummy", function(err)
     assert(not err)
@@ -161,6 +171,7 @@ local function check()
   refs.get(key, "Dummy", function(err)
     assert(err:find("changed", 1, true))
   end)
+  flush()
   glaze.set(key, ref)
   flush()
   answer("op://dummy/item/stale")
@@ -169,6 +180,7 @@ local function check()
   local abandoned = refs.get("test.cancel", "Dummy", function()
     error("Cancelled callback ran")
   end)
+  flush()
   abandoned()
   answer(ref)
   assert(not glaze.has("test.cancel"))
@@ -191,6 +203,7 @@ local function check()
     return done
   end)
   assert(cli_count == before and http_count == 0)
+  assert(not glaze.has(inkdrop.username_key) and not glaze.has(inkdrop.password_key))
   -- DocBase first-use input, persisted reuse, 401 invalidation, and 403 distinction.
   done = false
   docbase.request({}, "posts", nil, function(err)
@@ -253,7 +266,7 @@ local function check()
   local http_before = http_count
   before = cli_count
   docbase.request({}, "posts", nil, function(err)
-    assert(err == "Secret request cleared")
+    assert(err:find("changed", 1, true))
     done = true
   end)
   wait_until(function()
@@ -268,6 +281,89 @@ local function check()
   assert(http_count == http_before)
   hold_cli = false
   glaze.set(docbase.reference_key, ref)
+  -- A failed replacement (including an explicitly re-entered, cached ref) preserves
+  -- both the stored reference and its previously cached value.
+  done = false
+  auth.get(ref, function(err)
+    assert(not err)
+    done = true
+  end)
+  wait_until(function()
+    return done
+  end)
+  for _, candidate in ipairs({ ref, "op://dummy/item/typo" }) do
+    before = cli_count
+    cli_error = "approval cancelled; SECRET_VALUE_SENTINEL"
+    done = false
+    refs.configure(docbase.reference_key, "DocBase", function(err)
+      assert(err == "1Password approval cancelled or denied")
+      done = true
+    end)
+    answer(candidate)
+    wait_until(function()
+      return done
+    end)
+    assert(cli_count == before + 1 and glaze.tryget(docbase.reference_key) == ref)
+    done = false
+    auth.get(ref, function(err)
+      assert(not err)
+      done = true
+    end)
+    wait_until(function()
+      return done
+    end)
+    assert(cli_count == before + 1)
+  end
+  cli_error = nil
+  -- A typo from a previous version can be repaired in the original service request.
+  local typo = "op://dummy/item/typo"
+  glaze.set(docbase.reference_key, typo)
+  cli_error = "field not found; SECRET_VALUE_SENTINEL"
+  next_choice = 1
+  before = cli_count
+  local requests_before = http_count
+  done = false
+  docbase.request({}, "posts", nil, function(err)
+    assert(not err)
+    done = true
+  end)
+  wait_until(function()
+    return #inputs == 1
+  end)
+  assert(inputs[1].opts.default == typo and glaze.tryget(docbase.reference_key) == typo and http_count == requests_before)
+  cli_error = nil
+  answer(ref)
+  wait_until(function()
+    return done
+  end)
+  assert(cli_count == before + 2 and http_count == requests_before + 1 and glaze.tryget(docbase.reference_key) == ref)
+  -- No transient glaze write while a first-use read is pending or when it fails.
+  local newkey = "test.first"
+  hold_cli = true
+  before = cli_count
+  done = false
+  refs.get(newkey, "Dummy", function(err)
+    assert(err == "1Password request timed out")
+    done = true
+  end)
+  answer(typo)
+  assert(cli_count == before + 1 and not glaze.has(newkey))
+  jobs[#jobs].callback({ code = 124 })
+  wait_until(function()
+    return done
+  end)
+  assert(not glaze.has(newkey))
+  -- Discard a late success after all callers have cancelled a candidate read.
+  local stop = refs.get(newkey, "Dummy", function()
+    error("Cancelled validation delivered")
+  end)
+  answer(typo)
+  stop()
+  assert(jobs[#jobs].killed)
+  jobs[#jobs].callback({ code = 0, stdout = "SECRET_VALUE_SENTINEL" })
+  flush()
+  assert(not glaze.has(newkey))
+  hold_cli = false
   -- Service-specific commands replace only their own reference keys.
   vim.cmd.InkdropUsernameReference()
   answer("op://dummy/item/username")

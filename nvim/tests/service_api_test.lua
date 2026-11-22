@@ -52,9 +52,9 @@ assert(vim.deep_equal(note.tags, { "tag:a", "tag:b" }) and writes == 2)
 assert(not pcall(inkdrop.run, note_request, { id = "note:x" }, "write", { fields = {}, original = {} }, fail))
 -- Drive the real coroutine orchestration with asynchronous dummy transports.
 package.loaded["kyoh86.lib.onepassword.references"] = {
-  get = function(_, _, callback)
+  read = function(fields, callback)
     vim.schedule(function()
-      callback(nil, "op://dummy/item/token")
+      callback(nil, { [fields[1].key] = { ref = "op://dummy/item/token", value = "dummy" } })
     end)
     return function() end
   end,
@@ -64,12 +64,6 @@ package.loaded["kyoh86.lib.onepassword.references"] = {
 }
 local clears = 0
 package.loaded["kyoh86.lib.onepassword"] = {
-  get = function(_, callback)
-    vim.schedule(function()
-      callback(nil, "dummy")
-    end)
-    return function() end
-  end,
   clear = function()
     clears = clears + 1
   end,

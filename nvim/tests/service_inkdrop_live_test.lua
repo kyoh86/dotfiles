@@ -24,22 +24,14 @@ local function await(start)
   )
   return err, value
 end
-local err, username_ref = await(function(cb)
-  return references.get(client.username_key, "Inkdrop username reference", cb)
+local err, credentials = await(function(cb)
+  return references.read({
+    { key = client.username_key, label = "Inkdrop username reference" },
+    { key = client.password_key, label = "Inkdrop password reference" },
+  }, cb)
 end)
 assert(not err, err)
-local err, password_ref = await(function(cb)
-  return references.get(client.password_key, "Inkdrop password reference", cb)
-end)
-assert(not err, err)
-local err, username = await(function(cb)
-  return auth.get(username_ref, cb)
-end)
-assert(not err, err)
-local err, password = await(function(cb)
-  return auth.get(password_ref, cb)
-end)
-assert(not err, err)
+local username, password = credentials[client.username_key].value, credentials[client.password_key].value
 local headers = { Authorization = "Basic " .. vim.base64.encode(username .. ":" .. password), ["Content-Type"] = "application/json" }
 local function request(method, path, body)
   return await(function(cb)

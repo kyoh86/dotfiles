@@ -8,53 +8,33 @@ function M.config()
 end
 function M.request(route, resource, payload, callback)
   return require("kyoh86.lib.async_operation").run(function(await, fail)
-    local refs, resolved = {}, {}
-    local function reference(key, label)
-      local err, ref = await(function(done)
-        return references.get(key, label, done)
-      end)
-      if err then
-        fail(err)
-      end
-      resolved[key] = ref
-      return ref
-    end
-    local function check_references()
-      for key, ref in pairs(resolved) do
-        if not references.current(key, ref) then
-          fail("Secret reference changed; retry the operation")
-        end
-      end
-    end
-    local function secret(ref)
-      check_references()
-      refs[#refs + 1] = ref
-      local err, value = await(function(done)
-        return auth.get(ref, done)
-      end)
-      if err then
-        fail(err)
-      end
-      return value
-    end
     local config = M.config()
     local domain = route.domain or config.domain
     if type(domain) ~= "string" or not domain:match("^[%w-]+$") then
       fail("Invalid DocBase domain")
     end
-    local ref = reference(M.reference_key, "DocBase API token reference")
-    local token = secret(ref)
+    local err, credentials = await(function(done)
+      return references.read({ { key = M.reference_key, label = "DocBase API token reference" } }, done)
+    end)
+    if err then
+      fail(err)
+    end
+    local token = credentials[M.reference_key].value
     local base = "https://api.docbase.io/teams/" .. domain
     local headers = { Accept = "application/json", ["Content-Type"] = "application/json", ["X-DocBaseToken"] = token }
     local function request(method, path, body)
-      check_references()
+      for key, credential in pairs(credentials) do
+        if not references.current(key, credential.ref) then
+          fail("Secret reference changed; retry the operation")
+        end
+      end
       local err, response = await(function(done)
         return http.request({ url = base .. "/" .. path, method = method, headers = headers, body = body }, done)
       end)
       if err then
         if response and response.status == 401 then
-          for _, ref in ipairs(refs) do
-            auth.clear(ref)
+          for _, credential in pairs(credentials) do
+            auth.clear(credential.ref)
           end
         end
         local uncertain = resource == "write" and not route.id and method == "POST" and path == "posts" and (not response or response.status >= 500 or response.status < 300)

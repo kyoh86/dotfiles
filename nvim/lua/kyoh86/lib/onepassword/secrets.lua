@@ -50,7 +50,7 @@ function M.new(opts)
       end
     end
   end
-  function client.get(account, ref, callback)
+  function client.get(account, ref, callback, fresh)
     local k, now = key(account, ref), clock()
     local waiter = { callback = callback, active = true }
     local function deliver(err, value)
@@ -60,7 +60,7 @@ function M.new(opts)
       end
     end
     local entry = cache[k]
-    if entry and now - entry.used < opts.idle_ms and now - entry.created < opts.max_ms then
+    if not fresh and entry and now - entry.used < opts.idle_ms and now - entry.created < opts.max_ms then
       entry.used = now
       local value = entry.value
       local generation, current_epoch = generations[k], epoch
@@ -72,7 +72,6 @@ function M.new(opts)
         end
       end)
     else
-      cache[k] = nil
       local flight = pending[k]
       if flight then
         table.insert(flight.waiters, waiter)

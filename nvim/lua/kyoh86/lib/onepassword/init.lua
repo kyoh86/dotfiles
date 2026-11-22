@@ -12,9 +12,9 @@ local function current()
   end
   return client, config
 end
-function M.get(ref, callback)
+function M.get(ref, callback, fresh)
   local store, config = current()
-  local ok, cancel = pcall(store.get, config.account, ref, callback)
+  local ok, cancel = pcall(store.get, config.account, ref, callback, fresh)
   if not ok then
     vim.schedule(function()
       callback("Invalid 1Password account or reference; check vim.g.onepassword and glaze")

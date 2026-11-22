@@ -9,54 +9,32 @@ function M.config()
 end
 function M.request(route, resource, payload, callback)
   return require("kyoh86.lib.async_operation").run(function(await, fail)
-    local refs, resolved = {}, {}
-    local function reference(key, label)
-      local err, ref = await(function(done)
-        return references.get(key, label, done)
-      end)
-      if err then
-        fail(err)
-      end
-      resolved[key] = ref
-      return ref
-    end
-    local function check_references()
-      for key, ref in pairs(resolved) do
-        if not references.current(key, ref) then
-          fail("Secret reference changed; retry the operation")
-        end
-      end
-    end
-    local function secret(ref)
-      check_references()
-      refs[#refs + 1] = ref
-      local err, value = await(function(done)
-        return auth.get(ref, done)
-      end)
-      if err then
-        fail(err)
-      end
-      return value
-    end
     local base = M.config().url:gsub("/$", "")
     local authority = base:match("^https?://([^/]+)")
     if not authority or authority:find("[@?#]") or base:find("[?#\r\n]") then
       fail("Invalid Inkdrop URL")
     end
-    -- Resolve both references before calling the CLI, so cancelling either input has no side effects.
-    local username_ref = reference(M.username_key, "Inkdrop username reference")
-    local password_ref = reference(M.password_key, "Inkdrop password reference")
-    local username, password = secret(username_ref), secret(password_ref)
+    local err, credentials = await(function(done)
+      return references.read({ { key = M.username_key, label = "Inkdrop username reference" }, { key = M.password_key, label = "Inkdrop password reference" } }, done)
+    end)
+    if err then
+      fail(err)
+    end
+    local username, password = credentials[M.username_key].value, credentials[M.password_key].value
     local headers = { Accept = "application/json", ["Content-Type"] = "application/json", Authorization = "Basic " .. vim.base64.encode(username .. ":" .. password) }
     local function request(method, path, body)
-      check_references()
+      for key, credential in pairs(credentials) do
+        if not references.current(key, credential.ref) then
+          fail("Secret reference changed; retry the operation")
+        end
+      end
       local err, response = await(function(done)
         return http.request({ url = base .. "/" .. path, method = method, headers = headers, body = body }, done)
       end)
       if err then
         if response and response.status == 401 then
-          for _, ref in ipairs(refs) do
-            auth.clear(ref)
+          for _, credential in pairs(credentials) do
+            auth.clear(credential.ref)
           end
         end
         local uncertain = false

@@ -1,9 +1,12 @@
--- glaze stores references only. Secret values never enter this module.
 local M = {}
 local glaze = require("kyoh86.lib.glaze")
 local password = require("kyoh86.lib.onepassword")
+local async = require("kyoh86.lib.async_operation")
+
 local pending, watched = {}, {}
-local function valid(ref)
+local changed = "Secret reference changed; retry the operation"
+
+function M.valid(ref)
   if type(ref) ~= "string" or ref:sub(1, 5) ~= "op://" or ref:find("[%c]") then
     return false
   end
@@ -13,105 +16,161 @@ local function valid(ref)
   end)
 end
 
-M.valid = valid
 function M.current(key, ref)
   return glaze.tryget(key) == ref
 end
-local function finish(key, flight, err, ref)
-  if pending[key] ~= flight then
-    return
-  end
-  pending[key] = nil
-  for _, waiter in ipairs(flight.waiters) do
-    if waiter.active then
-      vim.schedule(function()
-        if not waiter.active then
-          return
-        end
-        waiter.active = false
-        if not err and glaze.tryget(key) ~= ref then
-          waiter.callback("Secret reference changed; retry the operation")
-        else
-          waiter.callback(err, ref)
-        end
-      end)
-    end
-  end
-end
+
 local function watch(key)
   if watched[key] then
     return
   end
   watched[key] = glaze.watch(key, function(value, old)
-    if valid(old) and old ~= value then
+    if M.valid(old) and old ~= value then
       password.clear(old)
     end
     local flight = pending[key]
-    if flight then
-      finish(key, flight, "Secret reference changed; retry the operation")
+    if flight and flight.saving ~= key then
+      flight.abort(changed)
     end
   end)
 end
-local function resolve(key, label, force, callback)
-  watch(key)
-  local waiter = { callback = callback, active = true }
-  local stored = glaze.tryget(key)
-  if not force and stored ~= nil then
-    vim.schedule(function()
-      if not waiter.active then
+
+local function input(await, fail, label, previous)
+  local ref = await(function(done)
+    vim.ui.input({ prompt = label .. " (op://…): ", default = previous }, done)
+  end)
+  ref = ref and vim.trim(ref)
+  if not ref or ref == "" then
+    fail("Secret reference input cancelled")
+  end
+  return ref
+end
+
+local function verify(await, fail, field, ref, fresh)
+  while true do
+    local err = "Invalid secret reference (expected op://vault/item/field)"
+    if M.valid(ref) then
+      local value
+      err, value = await(function(done)
+        return password.get(ref, done, fresh)
+      end)
+      if not err then
+        return { ref = ref, value = value }
+      end
+      if err == "Secret request cleared" then
+        fail(err)
+      end
+    end
+    local retry = await(function(done)
+      vim.ui.select({ "参照を入力し直す", "中止" }, { prompt = field.label .. " — " .. err }, function(_, index)
+        done(index == 1)
+      end)
+    end)
+    if not retry then
+      fail(err)
+    end
+    ref = input(await, fail, field.label, M.valid(ref) and ref or nil)
+    fresh = true
+  end
+end
+
+-- Collect all inputs before launching op. An Inkdrop password prompt can thus
+-- be cancelled without reading the username or persisting a partial setup.
+local function resolve(fields, configure, callback)
+  local flight = pending[fields[1].key]
+  if flight and (flight.configure ~= configure or not vim.deep_equal(fields, flight.fields)) then
+    flight = nil
+  end
+  if not flight then
+    for _, field in ipairs(fields) do
+      if pending[field.key] then
+        vim.schedule(function()
+          callback("Reference input already in progress")
+        end)
+        return function() end
+      end
+      watch(field.key)
+    end
+    flight = { fields = fields, configure = configure, waiters = {} }
+    for _, field in ipairs(fields) do
+      pending[field.key] = flight
+    end
+
+    local function finish(err, result)
+      if pending[fields[1].key] ~= flight then
         return
       end
-      waiter.active = false
-      if glaze.tryget(key) ~= stored then
-        callback("Secret reference changed; retry the operation")
-      elseif not valid(stored) then
-        callback("Invalid secret reference; delete or reconfigure its glaze entry")
-      else
-        callback(nil, stored)
+      for _, field in ipairs(fields) do
+        pending[field.key] = nil
       end
-    end)
-  else
-    local flight = pending[key]
-    if flight then
-      table.insert(flight.waiters, waiter)
-    else
-      flight = { waiters = { waiter } }
-      pending[key] = flight
-      vim.ui.input({ prompt = label .. " (op://…): ", default = force and valid(stored) and stored or nil }, function(input)
-        if pending[key] ~= flight then
-          return
+      for waiter in pairs(flight.waiters) do
+        vim.schedule(function()
+          if not flight.waiters[waiter] then
+            return
+          end
+          if not err then
+            for key, credential in pairs(result) do
+              if not M.current(key, credential.ref) then
+                waiter.callback(changed)
+                return
+              end
+            end
+          end
+          waiter.callback(err, result)
+        end)
+      end
+    end
+    local cancel = async.run(function(await, fail)
+      local candidates, result = {}, {}
+      for _, field in ipairs(fields) do
+        local stored = glaze.tryget(field.key)
+        local prompt = configure or stored == nil
+        candidates[field.key] = { ref = prompt and input(await, fail, field.label, M.valid(stored) and stored or nil) or stored, fresh = prompt }
+      end
+      for _, field in ipairs(fields) do
+        local candidate = candidates[field.key]
+        result[field.key] = verify(await, fail, field, candidate.ref, candidate.fresh)
+      end
+      for _, field in ipairs(fields) do
+        local ref = result[field.key].ref
+        if not M.current(field.key, ref) then
+          flight.saving = field.key
+          local ok = pcall(glaze.set, field.key, ref)
+          flight.saving = nil
+          if not ok then
+            fail("Unable to save secret reference")
+          end
         end
-        if not vim.iter(flight.waiters):any(function(w)
-          return w.active
-        end) then
-          pending[key] = nil
-          return
-        end
-        local ref = input and vim.trim(input) or ""
-        if ref == "" then
-          finish(key, flight, "Secret reference input cancelled")
-          return
-        end
-        if not valid(ref) then
-          finish(key, flight, "Invalid secret reference (expected op://vault/item/field)")
-          return
-        end
-        -- Remove flight before set: our own change must not invalidate this input.
-        pending[key] = nil
-        local ok = pcall(glaze.set, key, ref)
-        pending[key] = flight
-        finish(key, flight, not ok and "Unable to save secret reference" or nil, ok and ref or nil)
-      end)
+      end
+      return result
+    end, finish)
+    flight.abort = function(err)
+      cancel()
+      finish(err)
     end
   end
+  local waiter = { callback = callback }
+  flight.waiters[waiter] = true
   return function()
-    waiter.active = false
+    flight.waiters[waiter] = nil
+    if not next(flight.waiters) and pending[fields[1].key] == flight then
+      flight.abort("Secret request cancelled")
+    end
   end
 end
+
+function M.read(fields, callback)
+  return resolve(fields, false, callback)
+end
+local function single(key, label, configure, callback)
+  return resolve({ { key = key, label = label } }, configure, function(err, result)
+    callback(err, result and result[key] and result[key].ref)
+  end)
+end
 function M.get(key, label, callback)
-  return resolve(key, label, false, callback)
+  return single(key, label, false, callback)
 end
 function M.configure(key, label, callback)
-  return resolve(key, label, true, callback)
+  return single(key, label, true, callback)
 end
 return M
