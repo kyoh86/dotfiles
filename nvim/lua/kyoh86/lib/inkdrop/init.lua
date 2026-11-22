@@ -7,6 +7,17 @@ M.password_key = "onepassword.inkdrop.password"
 function M.config()
   return vim.tbl_extend("force", { url = "http://127.0.0.1:19840" }, vim.g.inkdrop or {})
 end
+local function authentication_error(username_ref, password_ref)
+  local lines = { "Inkdrop の認証に失敗しました（HTTP 401）。次の参照から取得したユーザー名とパスワードを確認してください。" }
+  if username_ref == password_ref then
+    table.insert(lines, "ユーザー名とパスワードが同じフィールドを参照しています。")
+  end
+  table.insert(lines, "ユーザー名: " .. username_ref .. "  →  :InkdropUsernameReference で修正")
+  table.insert(lines, "パスワード: " .. password_ref .. "  →  :InkdropPasswordReference で修正")
+  table.insert(lines, "参照が正しい場合は、1Password の値と Inkdrop のローカルサーバー設定を照合してください。修正後は :InkdropLogin で確認できます。")
+  return table.concat(lines, "\n")
+end
+
 function M.request(route, resource, payload, callback)
   return require("kyoh86.lib.async_operation").run(function(await, fail)
     local base = M.config().url:gsub("/$", "")
@@ -36,9 +47,9 @@ function M.request(route, resource, payload, callback)
           for _, credential in pairs(credentials) do
             auth.clear(credential.ref)
           end
+          fail(authentication_error(credentials[M.username_key].ref, credentials[M.password_key].ref))
         end
-        local uncertain = false
-        fail(err, uncertain)
+        fail(err)
       end
       return response.data
     end

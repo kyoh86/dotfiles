@@ -371,6 +371,47 @@ local function check()
   answer("op://dummy/item/password")
   assert(glaze.tryget(inkdrop.username_key) == "op://dummy/item/username")
   assert(glaze.tryget(inkdrop.password_key) == "op://dummy/item/password")
+  -- Exercise both notification paths with the refs actually used in the failed request.
+  local old_notify, message = vim.notify, nil
+  vim.notify = function(text, level)
+    assert(level == vim.log.levels.ERROR)
+    message = text
+  end
+  http_status = 401
+  vim.cmd.InkdropLogin()
+  wait_until(function()
+    return message ~= nil
+  end)
+  assert(message:find("HTTP 401", 1, true))
+  assert(message:match("ユーザー名: op://dummy/item/username[^\n]*:InkdropUsernameReference"))
+  assert(message:match("パスワード: op://dummy/item/password[^\n]*:InkdropPasswordReference"))
+  assert(message:find(":InkdropLogin", 1, true) and not message:find("同じフィールド", 1, true))
+  assert(not message:find("SECRET_VALUE_SENTINEL", 1, true))
+
+  glaze.set(inkdrop.password_key, "op://dummy/item/username")
+  local picker = require("kyoh86.lib.pick")
+  local old_start = picker.start
+  picker.start = function(_, source)
+    source(function(items)
+      assert(#items == 0)
+    end)
+  end
+  message = nil
+  require("kyoh86.lib.inkdrop.picker").notes()
+  wait_until(function()
+    return message ~= nil
+  end)
+  assert(message:find("同じフィールド", 1, true) and message:find("パスワード: op://dummy/item/username", 1, true))
+  assert(not message:find("SECRET_VALUE_SENTINEL", 1, true))
+  picker.start = old_start
+
+  http_status, message = 403, nil
+  vim.cmd.InkdropLogin()
+  wait_until(function()
+    return message ~= nil
+  end)
+  assert(message == "HTTP 403")
+  http_status, vim.notify = nil, old_notify
   vim.cmd.DocbaseSecretReference()
   answer(ref)
   assert(glaze.tryget(docbase.reference_key) == ref)
