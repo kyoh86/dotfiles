@@ -20,8 +20,9 @@ function M.connect(port)
 
   local pid = tostring(vim.fn.getpid())
   vim.env.NVIM_PID = pid
-  if vim.env.TMUX and vim.env.TMUX_PANE then
-    vim.system({ "tmux", "set-environment", "-t", vim.env.TMUX_PANE, "NVIM_PID", pid })
+  local pane = vim.env.TMUX and (vim.env.TMUX_PANE or ""):match("^%%%d+$")
+  if pane then
+    vim.system({ "tmux", "set-environment", "-t", pane, "NVIM_PID", pid, ";", "set-option", "-p", "-t", pane, "@nvim_proxy_pid", pid })
   end
   connect()
   local timer = vim.fn.timer_start(2000, connect, { ["repeat"] = -1 })
@@ -31,6 +32,9 @@ function M.connect(port)
       vim.fn.timer_stop(timer)
       if channel then
         pcall(vim.fn.chanclose, channel)
+      end
+      if pane then
+        vim.system({ "tmux", "if-shell", "-F", "-t", pane, "#{==:#{@nvim_proxy_pid}," .. pid .. "}", "set-option -pu -t " .. pane .. " @nvim_proxy_pid" }):wait(500)
       end
     end,
   })

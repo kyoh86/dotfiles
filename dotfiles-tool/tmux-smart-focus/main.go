@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -42,30 +43,47 @@ func smartFocus(direction string) error {
 		"l": "-R", // right
 	}[direction]
 
-	// Simply move to adjacent pane
-	_, err := tmux("select-pane", tmuxDir)
+	// run-shell can outlive a change of active client. Resolve the destination
+	// in the window containing the pane where the binding was invoked.
+	args := []string{"display-message", "-p"}
+	if pane := os.Getenv("TMUX_PANE"); pane != "" {
+		args = append(args, "-t", pane)
+	}
+	origin, err := tmux(append(args, "#{pane_id} #{window_id}")...)
 	if err != nil {
 		return err
 	}
-	if isCurrentPaneNvim() {
+	source, window, ok := strings.Cut(strings.TrimSpace(origin), " ")
+	if !ok {
+		return fmt.Errorf("tmux source pane unavailable")
+	}
+	dest, err := tmux("select-pane", "-t", source, tmuxDir, ";",
+		"display-message", "-p", "-t", window, "#{pane_current_command} #{@nvim_proxy_pid}")
+	if err != nil {
+		return err
+	}
+	command, pid, _ := strings.Cut(strings.TrimSpace(dest), " ")
+	if command == "nvim" {
+		if goPort := os.Getenv("NVIM_PROXY_GO_PORT"); goPort != "" {
+			port, err := strconv.ParseUint(goPort, 10, 16)
+			if err != nil || port == 0 {
+				return fmt.Errorf("invalid NVIM_PROXY_GO_PORT")
+			}
+			if pid == "" {
+				return fmt.Errorf("destination Neovim pane has no registered PID")
+			}
+			return focusNvimEdgeByProxy(direction, fmt.Sprintf("http://127.0.0.1:%d", port), pid)
+		}
 		_ = focusNvimEdge(direction)
 	}
 	return nil
-}
-
-func isCurrentPaneNvim() bool {
-	out, err := tmux("display-message", "-p", "#{pane_current_command}")
-	if err != nil {
-		return false
-	}
-	return strings.TrimSpace(out) == "nvim"
 }
 
 func focusNvimEdge(direction string) error {
 	if err := focusNvimEdgeByServer(direction); err == nil {
 		return nil
 	}
-	return focusNvimEdgeByProxy(direction)
+	return focusNvimEdgeByProxy(direction, lookupTmuxEnv("NVIM_PROXY_URL"), lookupTmuxEnv("NVIM_PID"))
 }
 
 func focusNvimEdgeByServer(direction string) error {
@@ -95,9 +113,7 @@ func lookupTmuxEnv(name string) string {
 	return ""
 }
 
-func focusNvimEdgeByProxy(direction string) error {
-	proxyURL := lookupTmuxEnv("NVIM_PROXY_URL")
-	pid := lookupTmuxEnv("NVIM_PID")
+func focusNvimEdgeByProxy(direction, proxyURL, pid string) error {
 	if proxyURL == "" || pid == "" {
 		return nil
 	}
