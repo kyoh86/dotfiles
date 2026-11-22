@@ -7,7 +7,14 @@ if [ -z "$register" ]; then
   exit 0
 fi
 
-if [ -z "${NVIM_PROXY_URL:-}" ] || [ -z "${NVIM_PID:-}" ]; then
+proxy_url="${NVIM_PROXY_URL:-}"
+if [ -n "${NVIM_PROXY_GETREG_PORT:-}" ]; then
+  case "$NVIM_PROXY_GETREG_PORT" in
+    *[!0-9]*) tmux display-message "invalid NVIM_PROXY_GETREG_PORT"; exit 1 ;;
+  esac
+  proxy_url="http://127.0.0.1:${NVIM_PROXY_GETREG_PORT}"
+fi
+if [ -z "$proxy_url" ] || [ -z "${NVIM_PID:-}" ]; then
   tmux display-message "nvim-proxy is not available" 2>/dev/null || true
   exit 0
 fi
@@ -17,7 +24,7 @@ payload="$(jq -nc --arg register "$register" '{register:$register}')"
 if ! value="$(curl -fsSL --connect-timeout 0.5 --max-time 2 \
   -H "X-Nvim-Pid: ${NVIM_PID}" \
   -H "content-type: application/json" \
-  "${NVIM_PROXY_URL}/getreg" \
+  "${proxy_url}/getreg" \
   -d "$payload")"; then
   tmux display-message "failed to get Neovim register ${register}" 2>/dev/null || true
   exit 0
@@ -26,5 +33,15 @@ fi
 # Extract value from JSON response
 value="$(printf '%s' "$value" | jq -r '.value // empty')"
 if [ -n "$value" ]; then
-  printf '%s' "$value" | tmux load-buffer - && tmux paste-buffer
+  # Keep tmux's normal buffer history, but paste this request's own value
+  # even if another session updates the most recent buffer concurrently.
+  printf '%s' "$value" | tmux load-buffer -
+  buffer="nvim-register-$$"
+  printf '%s' "$value" | tmux load-buffer -b "$buffer" -
+  trap 'tmux delete-buffer -b "$buffer" 2>/dev/null || true' EXIT
+  set --
+  if [ -n "${TMUX_PANE:-}" ]; then
+    set -- -t "$TMUX_PANE"
+  fi
+  tmux paste-buffer -b "$buffer" "$@"
 fi
