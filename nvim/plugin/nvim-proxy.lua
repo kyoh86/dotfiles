@@ -3,12 +3,15 @@ if vim.g.loaded_nvim_proxy == 1 then
 end
 vim.g.loaded_nvim_proxy = 1
 
-local port = vim.env.NVIM_PROXY_GETREG_PORT
+local port = vim.env.NVIM_PROXY_GO_PORT
+if not port or port == "" then
+  port = vim.env.NVIM_PROXY_GETREG_PORT
+end
 if port and port ~= "" then
   if port:match("^[1-9]%d*$") and tonumber(port) <= 65535 then
     require("kyoh86.lib.nvim_proxy").connect(port)
   else
-    vim.notify("Invalid NVIM_PROXY_GETREG_PORT: " .. port, vim.log.levels.WARN)
+    vim.notify("Invalid Neovim proxy port: " .. port, vim.log.levels.WARN)
   end
 end
 

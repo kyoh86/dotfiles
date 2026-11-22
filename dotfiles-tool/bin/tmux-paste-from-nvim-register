@@ -8,11 +8,12 @@ if [ -z "$register" ]; then
 fi
 
 proxy_url="${NVIM_PROXY_URL:-}"
-if [ -n "${NVIM_PROXY_GETREG_PORT:-}" ]; then
-  case "$NVIM_PROXY_GETREG_PORT" in
-    *[!0-9]*) tmux display-message "invalid NVIM_PROXY_GETREG_PORT"; exit 1 ;;
+port="${NVIM_PROXY_GO_PORT:-${NVIM_PROXY_GETREG_PORT:-}}"
+if [ -n "$port" ]; then
+  case "$port" in
+    *[!0-9]*) tmux display-message "invalid Neovim proxy port"; exit 1 ;;
   esac
-  proxy_url="http://127.0.0.1:${NVIM_PROXY_GETREG_PORT}"
+  proxy_url="http://127.0.0.1:${port}"
 fi
 if [ -z "$proxy_url" ] || [ -z "${NVIM_PID:-}" ]; then
   tmux display-message "nvim-proxy is not available" 2>/dev/null || true

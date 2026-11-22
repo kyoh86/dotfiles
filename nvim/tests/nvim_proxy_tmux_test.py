@@ -1,4 +1,4 @@
-"""Exercise tmux paste against two real editors, independently of the user's services."""
+"""Exercise tmux register copies and pastes against two isolated editors."""
 from contextlib import ExitStack
 import json
 import os
@@ -16,6 +16,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 PASTE = ROOT / "dotfiles-tool/bin/tmux-paste-from-nvim-register"
+COPY = ROOT / "dotfiles-tool/bin/tmux-copy-to-nvim-register"
 
 
 def wait_for(check):
@@ -37,20 +38,25 @@ def run_test(tmp, stack):
     for tool in ["nvim", "tmux", "jq", "curl"]:
         (tmp / tool).symlink_to(shutil.which(tool))
     (tmp / PASTE.name).symlink_to(PASTE)
+    (tmp / COPY.name).symlink_to(COPY)
     env = dict(PATH=f"{tmp}:/usr/bin:/bin", HOME=str(tmp), XDG_RUNTIME_DIR=str(tmp),
                SHELL="/bin/sh", TERM="xterm")
     http = build_opener(ProxyHandler({}))
 
-    def getreg(pid, register="a"):
-        req = Request(f"http://127.0.0.1:{port}/getreg", json.dumps({"register": register}).encode(),
+    def request(pid, method, body):
+        req = Request(f"http://127.0.0.1:{port}/{method}", json.dumps(body).encode(),
                       {"Content-Type": "application/json", "X-Nvim-Pid": str(pid)})
         try:
             with http.open(req, timeout=3) as res:
-                return res.status, json.load(res)["value"]
+                return res.status, json.load(res)
         except HTTPError as exc:
             return exc.code, None
-        except URLError:
+        except (URLError, ConnectionError):
             return None, None
+
+    def getreg(pid, register="a"):
+        status, body = request(pid, "getreg", {"register": register})
+        return status, body["value"] if body is not None else None
 
     def tmux(*args, check=True):
         return subprocess.run(["tmux", "-S", tmp / "tmux.sock", "-f", "/dev/null", *args],
@@ -70,7 +76,8 @@ def run_test(tmp, stack):
     stack.callback(lambda: tmux("kill-server", check=False))
     editors = {}
     for session in ("first", "second"):
-        tmux("new-session", "-d", "-s", session, "-e", f"NVIM_PROXY_GETREG_PORT={port}", "cat")
+        setting = "NVIM_PROXY_GETREG_PORT" if session == "first" else "NVIM_PROXY_GO_PORT"
+        tmux("new-session", "-d", "-s", session, "-e", f"{setting}={port}", "cat")
         address = tmp / f"{session}.sock"
         command = ["nvim", "--headless", "-u", "NONE", "-i", "NONE", "--listen", str(address),
                    "--cmd", "set rtp^=" + str(ROOT / "nvim"),
@@ -82,6 +89,18 @@ def run_test(tmp, stack):
         editors[session] = tmux("show-env", "-t", session, "NVIM_PID").split("=")[1]
 
     tmux("source-file", str(ROOT / "tmux/clip.conf"))
+    tmux("source-file", str(ROOT / "tmux/scroll.conf"))
+
+    def verify_copy(session, lines):
+        cmd = shlex.join(["printf", "%s\n", *lines]) + "; exec cat"
+        pane = tmux("new-window", "-dP", "-F", "#{pane_id}", "-t", session, cmd)
+        wait_for(lambda: lines[-1] in tmux("capture-pane", "-p", "-t", pane))
+        tmux("copy-mode", "-t", pane)
+        for action in ("history-top", "start-of-line", "begin-selection", "cursor-down", "end-of-line"):
+            tmux("send-keys", "-t", pane, "-X", action)
+        tmux("send-keys", "-t", pane, "-X", "copy-pipe-and-cancel", f"{COPY.name} c")
+        wait_for(lambda: getreg(editors[session], "c") == (200, "\n".join(lines) + "\n"))
+        tmux("kill-pane", "-t", pane)
 
     def verify_paste(session):
         wait_for(lambda: getreg(editors[session]) == (200, session))
@@ -101,6 +120,37 @@ def run_test(tmp, stack):
     assert getreg(editors["first"], "b") == (200, "一行目\n二行目\n")
     assert getreg("", "a")[0] == 400
     assert getreg(editors["first"], "invalid")[0] == 400
+    verify_copy("second", ["alpha", "end of selection"])
+    assert getreg(editors["first"], "c") == (200, "")
+    tmux("set-env", "-t", "first", "NVIM_PROXY_GO_PORT", port)
+    verify_copy("first", ["bravo", "another selection"])
+    assert getreg(editors["second"], "c") == (200, "alpha\nend of selection\n")
+
+    pid = editors["first"]
+
+    def copy_stdin(value, **settings):
+        subprocess.run([COPY, "d"], input=value.encode(), check=True,
+                       env={**env, "NVIM_PID": pid, **settings})
+
+    # Exercise stdin above the OS's single-argument size and preserve final newlines.
+    selection = ('本文 "quoted"\\n\t' * 17000) + "\n\n"
+    copy_stdin(selection, NVIM_PROXY_GO_PORT=port)
+    assert getreg(pid, "d") == (200, selection)
+    regtype = subprocess.check_output(["nvim", "--server", tmp / "first.sock",
+                                       "--remote-expr", "getregtype('d')"], env=env)
+    assert regtype.strip() == b"v"
+    for body in ({"register": "d"}, {"register": "d", "value": None},
+                 {"register": "d", "value": 1}, {"register": "invalid", "value": ""}):
+        assert request(pid, "setreg", body)[0] == 400
+    assert getreg(pid, "d") == (200, selection)
+    assert request(pid, "setreg", {"register": "d", "value": ""}) == (200, {"ok": True})
+    assert getreg(pid, "d") == (200, "")
+    assert request(pid, "setreg", {"register": "D", "value": "one"}) == (200, {"ok": True})
+    assert request(pid, "setreg", {"register": "D", "value": "two"}) == (200, {"ok": True})
+    assert getreg(pid, "d") == (200, "onetwo")
+    # The original read-only opt-in continues to send writes to NVIM_PROXY_URL.
+    copy_stdin("legacy", NVIM_PROXY_GETREG_PORT="1", NVIM_PROXY_URL=f"http://127.0.0.1:{port}")
+    assert getreg(pid, "d") == (200, "legacy")
 
     proxy.kill()  # Reclaim the socket and reconnect both existing editors.
     proxy.wait(timeout=3)
@@ -111,9 +161,11 @@ def run_test(tmp, stack):
     subprocess.run(["nvim", "--server", tmp / "first.sock", "--remote-send", "<Cmd>qa!<CR>"],
                    env=env, check=True)
     wait_for(lambda: getreg(editors["first"])[0] == 404)
+    assert request(pid, "setreg", {"register": "c", "value": "stale"})[0] == 404
+    assert getreg(editors["second"], "c") == (200, "alpha\nend of selection\n")
     verify_paste("second")
     # With the trial disabled the tmux helper must still honor the legacy URL.
-    tmux("set-env", "-t", "second", "-u", "NVIM_PROXY_GETREG_PORT")
+    tmux("set-env", "-t", "second", "-u", "NVIM_PROXY_GO_PORT")
     tmux("set-env", "-t", "second", "NVIM_PROXY_URL", f"http://127.0.0.1:{port}")
     tmux("delete-buffer")
     verify_paste("second")
