@@ -54,7 +54,6 @@
   "vim-jsonl": { "branch": "main", "commit": "647ade2455a0340be8b8807675f1c43242ffc838" },
   "vim-jst": { "branch": "master", "commit": "eb25d585c9ff0f5152cea4c64c2db2228c7347bf" },
   "vim-jsx-pretty": { "branch": "master", "commit": "6989f1663cc03d7da72b5ef1c03f87e6ddb70b41" },
-  "vim-kensaku": { "branch": "main", "commit": "67727c8cc81f45b3c3abc600ecfef6fba620eb88" },
   "vim-matchup": { "branch": "master", "commit": "0106b1afd4a2f7e1098037b5ceb161bab7471088" },
   "vim-mdx": { "branch": "master", "commit": "c5b792183551941afbf2a32f13e242a41f780132" },
   "vim-mr": { "branch": "main", "commit": "2602c0bea2066afbc6cc5cc27ea99f2f51c66893" },
