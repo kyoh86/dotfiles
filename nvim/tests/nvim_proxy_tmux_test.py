@@ -1,4 +1,4 @@
-"""Exercise tmux register copies and pastes against two isolated editors."""
+"""Exercise tmux register and scrollback operations against two isolated editors."""
 from contextlib import ExitStack
 import json
 import os
@@ -17,6 +17,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 ROOT = Path(__file__).resolve().parents[2]
 PASTE = ROOT / "dotfiles-tool/bin/tmux-paste-from-nvim-register"
 COPY = ROOT / "dotfiles-tool/bin/tmux-copy-to-nvim-register"
+CAPTURE = ROOT / "dotfiles-tool/bin/tmux-capture-pane-to-nvim"
 
 
 def wait_for(check):
@@ -39,6 +40,7 @@ def run_test(tmp, stack):
         (tmp / tool).symlink_to(shutil.which(tool))
     (tmp / PASTE.name).symlink_to(PASTE)
     (tmp / COPY.name).symlink_to(COPY)
+    (tmp / CAPTURE.name).symlink_to(CAPTURE)
     env = dict(PATH=f"{tmp}:/usr/bin:/bin", HOME=str(tmp), XDG_RUNTIME_DIR=str(tmp),
                SHELL="/bin/sh", TERM="xterm")
     http = build_opener(ProxyHandler({}))
@@ -62,6 +64,10 @@ def run_test(tmp, stack):
         return subprocess.run(["tmux", "-S", tmp / "tmux.sock", "-f", "/dev/null", *args],
                               env=env, capture_output=True, text=True, check=check).stdout.strip()
 
+    def nvim_eval(session, expr):
+        return json.loads(subprocess.check_output(
+            ["nvim", "--server", tmp / f"{session}.sock", "--remote-expr", f"json_encode({expr})"], env=env))
+
     def start_proxy():
         proc = subprocess.Popen([binary, "-port", port], env=env)
 
@@ -75,6 +81,7 @@ def run_test(tmp, stack):
 
     stack.callback(lambda: tmux("kill-server", check=False))
     editors = {}
+    editor_panes = {}
     for session in ("first", "second"):
         setting = "NVIM_PROXY_GETREG_PORT" if session == "first" else "NVIM_PROXY_GO_PORT"
         tmux("new-session", "-d", "-s", session, "-e", f"{setting}={port}", "cat")
@@ -84,12 +91,50 @@ def run_test(tmp, stack):
                    "-c", "runtime plugin/nvim-proxy.lua",
                    "-c", f"call setreg('a', '{session}')",
                    "-c", "call setreg('b', ['一行目', '二行目'], 'V')"]
-        tmux("split-window", "-d", "-t", session, "exec " + shlex.join(command))
+        editor_panes[session] = tmux("split-window", "-dP", "-F", "#{pane_id}", "-t", session,
+                                     "exec " + shlex.join(command))
         wait_for(lambda: tmux("show-env", "-t", session, "NVIM_PID", check=False).startswith("NVIM_PID="))
         editors[session] = tmux("show-env", "-t", session, "NVIM_PID").split("=")[1]
 
     tmux("source-file", str(ROOT / "tmux/clip.conf"))
     tmux("source-file", str(ROOT / "tmux/scroll.conf"))
+    tmux("set-option", "-g", "prefix", "C-q")
+
+    def verify_capture(session, other):
+        previous = tmux("display-message", "-p", "-t", session, "#{pane_id}")
+        other_tabs = nvim_eval(other, "tabpagenr('$')")
+        cwd = tmp / f"work {session}"
+        cwd.mkdir()
+        start, end = f"$ capture-{session}", "colored output"
+        cmd = "; ".join((
+            shlex.join(["printf", "%s\n", start]),
+            """awk 'BEGIN {for (i=1; i<=12000; i++) printf "scrollback row %06d: content\\n", i}'""",
+            "printf '\\033[31mcolored output\\033[0m\\n'",
+            "exec cat",
+        ))
+        pane = tmux("split-window", "-hP", "-F", "#{pane_id}", "-t", session, "-c", str(cwd), cmd)
+        wait_for(lambda: end in tmux("capture-pane", "-p", "-t", pane))
+        assert start not in tmux("capture-pane", "-p", "-t", pane)
+        # An attached control client dispatches the actual prefix binding.
+        with subprocess.Popen(["tmux", "-S", tmp / "tmux.sock", "-C", "attach", "-t", session],
+                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env) as client:
+            try:
+                wait_for(lambda: tmux("list-clients", "-t", session, "-F", "#{client_name}"))
+                name = tmux("list-clients", "-t", session, "-F", "#{client_name}")
+                tmux("send-keys", "-K", "-c", name, "C-q", "`")
+                wait_for(lambda: nvim_eval(session, "bufname()").startswith(f"tmux://{pane}/"))
+            finally:
+                client.communicate(b"detach-client\n", timeout=3)
+        assert nvim_eval(session, "&buftype") == "terminal"
+        assert nvim_eval(session, "&filetype") == "tmux-capture"
+        assert Path(nvim_eval(session, "getcwd()")).resolve() == cwd.resolve()
+        lines = nvim_eval(session, "getline(1, '$')")
+        assert start in lines and end in lines
+        assert lines.index(start) + 1 in nvim_eval(session, "b:tmux_capture_command_lines")
+        assert nvim_eval(other, "tabpagenr('$')") == other_tabs
+        assert tmux("display-message", "-p", "-t", session, "#{pane_id}") == editor_panes[session]
+        tmux("kill-pane", "-t", pane)
+        tmux("select-pane", "-t", previous)
 
     def verify_copy(session, lines):
         cmd = shlex.join(["printf", "%s\n", *lines]) + "; exec cat"
@@ -122,11 +167,24 @@ def run_test(tmp, stack):
     assert getreg(editors["first"], "invalid")[0] == 400
     verify_copy("second", ["alpha", "end of selection"])
     assert getreg(editors["first"], "c") == (200, "")
+    # Under the old read-only opt-in, capture must use the legacy URL.
+    tmux("set-env", "-t", "first", "NVIM_PROXY_GETREG_PORT", "1")
+    tmux("set-env", "-t", "first", "NVIM_PROXY_URL", f"http://127.0.0.1:{port}")
+    verify_capture("first", "second")
     tmux("set-env", "-t", "first", "NVIM_PROXY_GO_PORT", port)
     verify_copy("first", ["bravo", "another selection"])
     assert getreg(editors["second"], "c") == (200, "alpha\nend of selection\n")
+    verify_capture("second", "first")
 
     pid = editors["first"]
+    tabs = nvim_eval("first", "tabpagenr('$')")
+    for body in ({}, {"text": None}, {"text": 1}):
+        assert request(pid, "scratch", body)[0] == 400
+    assert nvim_eval("first", "tabpagenr('$')") == tabs
+    previous = tmux("display-message", "-p", "-t", "first", "#{pane_id}")
+    assert request(pid, "scratch", {"text": "", "format": 1}) == (200, {"ok": True})
+    assert nvim_eval("first", "[&buftype, getline(1, '$')]") == ["nofile", [""]]
+    tmux("select-pane", "-t", previous)
 
     def copy_stdin(value, **settings):
         subprocess.run([COPY, "d"], input=value.encode(), check=True,
@@ -136,9 +194,7 @@ def run_test(tmp, stack):
     selection = ('本文 "quoted"\\n\t' * 17000) + "\n\n"
     copy_stdin(selection, NVIM_PROXY_GO_PORT=port)
     assert getreg(pid, "d") == (200, selection)
-    regtype = subprocess.check_output(["nvim", "--server", tmp / "first.sock",
-                                       "--remote-expr", "getregtype('d')"], env=env)
-    assert regtype.strip() == b"v"
+    assert nvim_eval("first", "getregtype('d')") == "v"
     for body in ({"register": "d"}, {"register": "d", "value": None},
                  {"register": "d", "value": 1}, {"register": "invalid", "value": ""}):
         assert request(pid, "setreg", body)[0] == 400
@@ -162,6 +218,7 @@ def run_test(tmp, stack):
                    env=env, check=True)
     wait_for(lambda: getreg(editors["first"])[0] == 404)
     assert request(pid, "setreg", {"register": "c", "value": "stale"})[0] == 404
+    assert request(pid, "scratch", {"text": "stale"})[0] == 404
     assert getreg(editors["second"], "c") == (200, "alpha\nend of selection\n")
     verify_paste("second")
     # With the trial disabled the tmux helper must still honor the legacy URL.
@@ -176,4 +233,4 @@ def run_test(tmp, stack):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, ExitStack() as stack:
         run_test(Path(tmp), stack)
-    print("PASS: tmux register routing, reconnection and disconnect cleanup")
+    print("PASS: tmux register and scrollback routing, reconnection and disconnect cleanup")

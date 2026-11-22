@@ -1,39 +1,35 @@
 #!/bin/sh
 set -eu
 
-if [ -z "${NVIM_PROXY_URL:-}" ] || [ -z "${NVIM_PID:-}" ]; then
+proxy_url="${NVIM_PROXY_URL:-}"
+if [ -n "${NVIM_PROXY_GO_PORT:-}" ]; then
+  case "$NVIM_PROXY_GO_PORT" in
+    *[!0-9]*) tmux display-message "invalid NVIM_PROXY_GO_PORT"; exit 1 ;;
+  esac
+  proxy_url="http://127.0.0.1:${NVIM_PROXY_GO_PORT}"
+fi
+if [ -z "$proxy_url" ] || [ -z "${NVIM_PID:-}" ]; then
   tmux display-message "nvim-proxy is not available" 2>/dev/null || true
   exit 0
 fi
 
-pane="${TMUX_CAPTURE_PANE:-$(tmux display-message -p '#{pane_id}' 2>/dev/null || true)}"
-cwd="${TMUX_CAPTURE_PANE_CWD:-$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || true)}"
-title="${TMUX_CAPTURE_PANE_TITLE:-$(tmux display-message -p '#{pane_current_command}' 2>/dev/null || true)}"
+pane="${TMUX_CAPTURE_PANE:-${TMUX_PANE:-$(tmux display-message -p '#{pane_id}')}}"
+cwd="${TMUX_CAPTURE_PANE_CWD:-$(tmux display-message -p -t "$pane" '#{pane_current_path}')}"
+title="${TMUX_CAPTURE_PANE_TITLE:-$(tmux display-message -p -t "$pane" '#{pane_current_command}')}"
 
-if [ -n "$pane" ]; then
-  payload="$(
-    tmux capture-pane -S - -e -p -J -t "$pane" |
-      jq -Rs \
-        --arg pane "$pane" \
-        --arg cwd "$cwd" \
-        --arg title "$title" \
-        '{kind:"tmux-pane",format:"ansi",pane:$pane,cwd:$cwd,title:$title,text:.}'
-  )"
-else
-  payload="$(
-    tmux capture-pane -S - -e -p -J |
-      jq -Rs \
-        --arg pane "$pane" \
-        --arg cwd "$cwd" \
-        --arg title "$title" \
-        '{kind:"tmux-pane",format:"ansi",pane:$pane,cwd:$cwd,title:$title,text:.}'
-  )"
+# The sentinel preserves capture-pane's trailing newlines in command substitution.
+if ! capture="$(tmux capture-pane -S - -e -p -J -t "$pane" && printf .)"; then
+  tmux display-message "failed to capture tmux pane $pane" 2>/dev/null || true
+  exit 1
 fi
 
-if ! error="$(printf '%s' "$payload" | curl -fsSL --connect-timeout 0.5 --max-time 2 \
-  -H "X-Nvim-Pid: ${NVIM_PID}" \
-  -H "content-type: application/json" \
-  "${NVIM_PROXY_URL}/scratch" \
-  --data-binary @- 2>&1 >/dev/null)"; then
+if ! error="$(printf '%s' "${capture%.}" |
+  jq -Rsc --arg pane "$pane" --arg cwd "$cwd" --arg title "$title" \
+    '{kind:"tmux-pane",format:"ansi",pane:$pane,cwd:$cwd,title:$title,text:.}' |
+  curl -fsSL --connect-timeout 0.5 --max-time 2 \
+    -H "X-Nvim-Pid: ${NVIM_PID}" \
+    -H "content-type: application/json" \
+    "${proxy_url}/scratch" \
+    --data-binary @- 2>&1 >/dev/null)"; then
   tmux display-message "failed to open tmux pane capture in Neovim: ${error}" 2>/dev/null || true
 fi
