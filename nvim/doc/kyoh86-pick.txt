@@ -194,8 +194,6 @@ JSON からは :DeconvertToTOML で現在のバッファを TOML に変換でき
 <
 
 実装は lua/kyoh86/lib/pick/。plugin設定は lua/kyoh86/plug/pick.lua。
-旧Denopsのsource/kind/filter/column実装は移行時の参照用として残しているが、
-dduのplugin設定は削除済みで、新しいpickerからは呼び出さない。
 
 絵文字データ ~
 

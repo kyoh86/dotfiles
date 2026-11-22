@@ -25,40 +25,19 @@
     "test": "deno test --check --permit-no-files --allow-env=DENOPS_TEST_CONNECT_TIMEOUT,DENOPS_TEST_DENOPS_PATH,DENOPS_TEST_VERBOSE,DENOPS_TEST_VIM_EXECUTABLE,DENOPS_TEST_NVIM_EXECUTABLE,MSGPACKR_NATIVE_ACCELERATION_DISABLED --allow-run=vim,nvim --allow-net=127.0.0.1:0 --allow-read"
   },
   "workspace": [
-    "./denops/@ddu-filters/buffer_quickfix",
-    "./denops/@ddu-filters/buffer_terminal_title",
-    "./denops/@ddu-filters/converter_custom_lsp_definitions",
-    "./denops/@ddu-filters/converter_git_status_custom",
-    "./denops/@ddu-columns/codex_session_base",
-    "./denops/@ddu-columns/codex_session_name",
-    "./denops/@ddu-columns/codex_session_path",
-    "./denops/@ddu-columns/codex_session_stats",
-    "./denops/@ddu-columns/codex_session_time",
-    "./denops/@ddu-kinds/aws_profile",
-    "./denops/@ddu-kinds/codex_session",
-    "./denops/@ddu-kinds/lsp_client",
-    "./denops/@ddu-sources/aws_profile",
-    "./denops/@ddu-sources/codex_session",
-    "./denops/@ddu-sources/slow",
-    "./denops/@ddu-sources/lsp_client",
     "./denops/dirty-bufs",
     "./denops/mcp",
     "./denops/nvim-mcp-proxy",
     "./denops/nvim-proxy"
   ],
   "imports": {
-    "@core/unknownutil": "jsr:@core/unknownutil@^4.3.0",
     "@denops/std": "jsr:@denops/std@^8.2.0",
     "@denops/test": "jsr:@denops/test@^4.0.0",
-    "@kyoh86/denops-util": "jsr:@kyoh86/denops-util@^0.1.4",
-    "@shougo/ddu-kind-word": "jsr:@shougo/ddu-kind-word@^1.0.0",
-    "@shougo/ddu-vim": "jsr:@shougo/ddu-vim@^11.3.0",
     "@std/assert": "jsr:@std/assert@^1.0.19",
-    "@std/fs": "jsr:@std/fs@^1.0.24",
-    "@std/path": "jsr:@std/path@^1.1.6",
-    "@std/streams": "jsr:@std/streams@^1.2.0",
-    "@std/toml": "jsr:@std/toml@^1.0.11"
+    "@std/path": "jsr:@std/path@^1.1.6"
   },
   "nodeModulesDir": "auto",
-  "allowScripts": ["npm:msgpackr-extract@3.0.4"]
+  "allowScripts": [
+    "npm:msgpackr-extract@3.0.4"
+  ]
 }

@@ -68,12 +68,7 @@ Neovim uses a modular Lua architecture:
 
 ### Denops Workspace
 
-`nvim/denops/` is a Deno workspace with multiple packages:
-- DDU filters: `@ddu-filters/*`
-- DDU columns: `@ddu-columns/*`
-- DDU kinds: `@ddu-kinds/*`
-- DDU sources: `@ddu-sources/*`
-- Standalone packages: `dirty-bufs`, `mcp`, `nvim-proxy`, `tomlvsnip`
+`nvim/deno.jsonc` lists the remaining workspace members under `nvim/denops/`: `dirty-bufs`, `mcp`, `nvim-mcp-proxy`, and `nvim-proxy`.
 
 ### Mise Configuration
 
