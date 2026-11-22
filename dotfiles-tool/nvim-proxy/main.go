@@ -65,23 +65,29 @@ func (p *proxy) attach(conn net.Conn) {
 
 var registerName = regexp.MustCompile(`^["*+0-9A-Za-z._:%#/@-]$`)
 
-func reply(w http.ResponseWriter, status int, key, value string) {
+func reply(w http.ResponseWriter, status int, key string, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{key: value})
+	json.NewEncoder(w).Encode(map[string]any{key: value})
 }
 
-func (p *proxy) getreg(w http.ResponseWriter, r *http.Request) {
-	pid, err := strconv.Atoi(r.Header.Get("X-Nvim-Pid"))
-	if err != nil || pid <= 0 {
-		reply(w, 400, "error", "NVIM_PID is required")
-		return
+func (p *proxy) withEditor(handler func(*editor, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pid, err := strconv.Atoi(r.Header.Get("X-Nvim-Pid"))
+		if err != nil || pid <= 0 {
+			reply(w, 400, "error", "NVIM_PID is required")
+			return
+		}
+		target, ok := p.editors.Load(pid)
+		if !ok {
+			reply(w, 404, "error", fmt.Sprintf("Unknown Neovim PID: %d", pid))
+			return
+		}
+		handler(target.(*editor), w, r)
 	}
-	target, ok := p.editors.Load(pid)
-	if !ok {
-		reply(w, 404, "error", fmt.Sprintf("Unknown Neovim PID: %d", pid))
-		return
-	}
+}
+
+func (e *editor) getreg(w http.ResponseWriter, r *http.Request) {
 	var body struct{ Register string }
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 	if err != nil || json.Unmarshal(data, &body) != nil || !registerName.MatchString(body.Register) {
@@ -89,11 +95,39 @@ func (p *proxy) getreg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var value string
-	if err := target.(*editor).call("getreg", []string{body.Register}, &value); err != nil {
+	if err := e.call("getreg", []string{body.Register}, &value); err != nil {
 		reply(w, 502, "error", "Neovim register unavailable")
 		return
 	}
 	reply(w, 200, "value", value)
+}
+
+func (e *editor) setreg(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Register string
+		Value    *string
+	}
+	// Selections can contain a whole tmux scrollback, including JSON escapes.
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<20))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		reply(w, 413, "error", "Register request too large")
+		return
+	}
+	if err != nil || json.Unmarshal(data, &body) != nil || !registerName.MatchString(body.Register) {
+		reply(w, 400, "error", "Invalid register request")
+		return
+	}
+	if body.Value == nil {
+		reply(w, 400, "error", "Invalid value")
+		return
+	}
+	var result int
+	if err := e.call("setreg", []string{body.Register, *body.Value, "v"}, &result); err != nil || result != 0 {
+		reply(w, 502, "error", "Neovim register write failed")
+		return
+	}
+	reply(w, 200, "ok", true)
 }
 
 func run(port int) error {
@@ -135,7 +169,8 @@ func run(port int) error {
 
 	p := new(proxy)
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /getreg", p.getreg)
+	mux.HandleFunc("POST /getreg", p.withEditor((*editor).getreg))
+	mux.HandleFunc("POST /setreg", p.withEditor((*editor).setreg))
 	server := &http.Server{Handler: mux, ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second}
 	go func() {
 		defer httpListener.Close()
