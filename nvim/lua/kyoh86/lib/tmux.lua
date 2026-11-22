@@ -1,5 +1,24 @@
 local M = {}
 
+-- tmux reports zero-based screen columns; Neovim positions use byte offsets.
+function M.file_at(line, screen_col)
+  local buf = vim.api.nvim_create_buf(false, true)
+  local ok, target = pcall(function()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { line or "" })
+    return vim.api.nvim_buf_call(buf, function()
+      local column = math.max(0, math.floor(tonumber(screen_col) or 0)) + 1
+      local byte = vim.fn.virtcol2col(0, 1, column)
+      vim.api.nvim_win_set_cursor(0, { 1, math.max(0, byte - 1) })
+      return vim.fn.expand("<cfile>")
+    end)
+  end)
+  vim.api.nvim_buf_delete(buf, { force = true })
+  if not ok then
+    error(target)
+  end
+  return target
+end
+
 function M.focus_nvim_pane()
 	if vim.env.TMUX_PANE == nil or vim.env.TMUX_PANE == "" then
 		return

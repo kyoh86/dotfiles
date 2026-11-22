@@ -4,7 +4,14 @@ set -eu
 kind="${1:-extra}"
 split="${2:-none}"
 
-if [ -z "${NVIM_PROXY_URL:-}" ] || [ -z "${NVIM_PID:-}" ]; then
+proxy_url="${NVIM_PROXY_URL:-}"
+if [ -n "${NVIM_PROXY_GO_PORT:-}" ]; then
+  case "$NVIM_PROXY_GO_PORT" in
+    *[!0-9]*) tmux display-message "invalid NVIM_PROXY_GO_PORT"; exit 1 ;;
+  esac
+  proxy_url="http://127.0.0.1:${NVIM_PROXY_GO_PORT}"
+fi
+if [ -z "$proxy_url" ] || [ -z "${NVIM_PID:-}" ]; then
   tmux display-message "nvim-proxy is not available" 2>/dev/null || true
   exit 0
 fi
@@ -14,9 +21,10 @@ if [ -t 0 ]; then
 else
   selected="$(cat || true)"
 fi
-line="${TMUX_COPY_CURSOR_LINE:-$(tmux display-message -p '#{copy_cursor_line}' 2>/dev/null || true)}"
-x="${TMUX_COPY_CURSOR_X:-$(tmux display-message -p '#{copy_cursor_x}' 2>/dev/null || true)}"
-cwd="${TMUX_COPY_PANE_CWD:-$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || true)}"
+pane="${TMUX_PANE:-$(tmux display-message -p '#{pane_id}' 2>/dev/null || true)}"
+line="${TMUX_COPY_CURSOR_LINE:-$(tmux display-message -p -t "$pane" '#{copy_cursor_line}' 2>/dev/null || true)}"
+x="${TMUX_COPY_CURSOR_X:-$(tmux display-message -p -t "$pane" '#{copy_cursor_x}' 2>/dev/null || true)}"
+cwd="${TMUX_COPY_PANE_CWD:-$(tmux display-message -p -t "$pane" '#{pane_current_path}' 2>/dev/null || true)}"
 
 target="$selected"
 target="$(printf '%s' "$target" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
@@ -33,7 +41,7 @@ payload="$(jq -n \
 if ! curl -fsSL --connect-timeout 0.5 --max-time 2 \
   -H "X-Nvim-Pid: ${NVIM_PID}" \
   -H "content-type: application/json" \
-  "${NVIM_PROXY_URL}/open" \
+  "${proxy_url}/open" \
   -d "$payload" >/dev/null 2>&1; then
   tmux display-message "failed to open copy target in Neovim" 2>/dev/null || true
 fi

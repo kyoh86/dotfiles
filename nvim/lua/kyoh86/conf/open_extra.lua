@@ -1,3 +1,5 @@
+local tmux = require("kyoh86.lib.tmux")
+
 --- 指定された文字列を元に外部で開く
 local function count_char(text, char)
   local _, count = text:gsub(vim.pesc(char), "")
@@ -87,32 +89,8 @@ local function open_extra_cursor()
   open_extra(target)
 end
 
-local function with_scratch_cursor(line, col, callback)
-  line = line or ""
-  local win = vim.api.nvim_get_current_win()
-  local prev_buf = vim.api.nvim_win_get_buf(win)
-  local prev_cursor = vim.api.nvim_win_get_cursor(win)
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { line })
-  local ok, result = pcall(function()
-    vim.api.nvim_win_set_buf(win, buf)
-    vim.api.nvim_win_set_cursor(win, { 1, math.min(#line, math.max(0, tonumber(col) or 0)) })
-    return callback()
-  end)
-  pcall(vim.api.nvim_win_set_buf, win, prev_buf)
-  pcall(vim.api.nvim_win_set_cursor, win, prev_cursor)
-  pcall(vim.api.nvim_buf_delete, buf, { force = true })
-  if not ok then
-    error(result)
-  end
-  return result
-end
-
 local function open_extra_at(line, col)
-  local target = with_scratch_cursor(line, col, function()
-    return vim.fn.expand("<cfile>")
-  end)
-  return open_extra(target)
+  return open_extra(tmux.file_at(line, col))
 end
 
 --- textobjの文字列を関連付けられた外部で開いたりする

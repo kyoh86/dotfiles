@@ -10,7 +10,6 @@ local splits = {
   below = { split = "belowright" },
   top = { split = "topleft" },
   bottom = { split = "botright" },
-  tab = { tab = "." },
 }
 
 local function show(buf, opener)
@@ -22,8 +21,9 @@ local function show(buf, opener)
       return
     end
   end
-  if splits[opener.split] then
-    vim.cmd.sbuffer({ args = { tostring(buf) }, mods = splits[opener.split] })
+  local mods = opener.split == "tab" and { tab = vim.fn.tabpagenr() } or splits[opener.split]
+  if mods then
+    vim.cmd.sbuffer({ args = { tostring(buf) }, mods = mods })
   else
     vim.api.nvim_set_current_buf(buf)
   end
