@@ -144,8 +144,13 @@ local function open_ansi(data)
   vim.bo[buf].filetype = "tmux-capture"
   vim.api.nvim_buf_set_name(buf, capture_name(data))
 
+  local text, line_breaks = decode_printable_escapes(data.text):gsub("\r\n", "\n"):gsub("\n", "\r\n")
+  -- capture-pane joins wrapped lines. Leave room for them to wrap at this window's width.
+  local win = vim.api.nvim_get_current_win()
+  local width = math.max(1, vim.api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff)
+  local rows = line_breaks + 1 + math.ceil(#text / width)
+  vim.bo[buf].scrollback = math.min(1000000, math.max(vim.bo[buf].scrollback, rows))
   local chan = vim.api.nvim_open_term(buf, {})
-  local text = decode_printable_escapes(data.text):gsub("\r\n", "\n"):gsub("\n", "\r\n")
   vim.api.nvim_chan_send(chan, text)
   pcall(vim.fn.chanclose, chan)
   setup_command_scroll(buf, command_lines_from_ansi(data.text))
@@ -189,7 +194,7 @@ function M.open(data)
     pcall(vim.cmd.lcd, vim.fn.fnameescape(data.cwd))
   end
 
-  vim.api.nvim_win_set_cursor(0, { #lines, 0 })
+  vim.api.nvim_win_set_cursor(0, { vim.api.nvim_buf_line_count(buf), 0 })
   tmux.focus_nvim_pane()
 end
 
