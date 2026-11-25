@@ -2,6 +2,24 @@ autoload -Uz add-zsh-hook
 
 typeset -g _NVIM_PROXY_IMPORTED_GUISE_PID=""
 
+function _nvim_proxy_post {
+    local route="$1" url="${NVIM_PROXY_URL:-}" port="${NVIM_PROXY_GO_PORT:-}"
+    local -a transport=(--location)
+    if [[ -n "$port" ]]; then
+        [[ "$port" == <1-65535> && "$port" != 0* ]] || return 1
+        local dir="${XDG_RUNTIME_DIR:-/tmp}/nvim-proxy-$EUID"
+        local -A info
+        zmodload -F zsh/stat b:zstat && zstat -L -H info -- "$dir" 2>/dev/null || return 1
+        (( info[uid] == EUID && (info[mode] & 8#170777) == 8#40700 )) || return 1
+        transport=(--noproxy '*' --unix-socket "$dir/$port.http.sock")
+        url="http://localhost"
+    fi
+    [[ -n "$url" && -n "${NVIM_PID:-}" ]] || return 1
+    curl -q -fsS --max-time 1 "${transport[@]}" \
+        -H "X-Nvim-Pid: ${NVIM_PID}" -H "content-type: application/json" \
+        --data-binary @- "${url%/}/$route" 2>/dev/null
+}
+
 function nvim_proxy_import_env {
     _nvim_proxy_import_env "$@"
 }
@@ -21,7 +39,7 @@ function _nvim_proxy_env_exports {
     if (( $# == 0 )); then
         return 1
     fi
-    if [ -z "$NVIM_PROXY_URL" ] || [ -z "$NVIM_PID" ]; then
+    if [[ -z "${NVIM_PROXY_GO_PORT:-${NVIM_PROXY_URL:-}}" || -z "${NVIM_PID:-}" ]]; then
         return 1
     fi
     if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
@@ -38,13 +56,7 @@ function _nvim_proxy_env_exports {
     done
 
     payload="$(printf '%s\n' "$@" | jq -R . | jq -s '{names: .}')"
-    ret="$(
-        curl -fsSL --max-time 1 \
-            -H "X-Nvim-Pid: ${NVIM_PID}" \
-            -H "content-type: application/json" \
-            "${NVIM_PROXY_URL}/env" \
-            -d "$payload" 2>/dev/null
-    )" || return 1
+    ret="$(printf '%s' "$payload" | _nvim_proxy_post env)" || return 1
 
     printf '%s' "$ret" | jq -er --argjson requested "$payload" --argjson require_all "$require_all" '
         (.env // {}) as $env
