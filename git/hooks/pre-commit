@@ -10,37 +10,34 @@ if [ -z "${NVIM_PID}" ]; then
   exit 0
 fi
 
-if [ -t 0 ]; then
-  :
-else
+# Git redirects hook stdin even when the user commits at a terminal.
+if [[ ! -t 0 && ! -t 2 ]]; then
   echo "No tty detected, skipping pre-commit check"
   exit 0
 fi
 
-exec < /dev/tty
 dir="$(git rev-parse --show-toplevel)"
 payload="$(jq -n --arg dir "${dir}" '{
   dir: $dir
 }')"
 
-# Timeout : 5s
-response="$(curl -XPOST -sSL --max-time 5 -H "X-Nvim-Pid: ${NVIM_PID}" \
+# Give the proxy time to return the result of its five-second prompt.
+response="$(curl -XPOST -sSL --max-time 7 -H "X-Nvim-Pid: ${NVIM_PID}" \
   -w '\n%{http_code}' "${NVIM_PROXY_URL}/dirty-bufs" -d "${payload}" 2>/dev/null)"
 curl_exit_code=$?
 http_code="${response##*$'\n'}"
 ret="${response%$'\n'*}"
 
-if [ "${http_code}" = "404" ]; then
+if [[ "$curl_exit_code" == 0 && "$http_code" == 404 ]]; then
   exit 0
 fi
 
-case "${ret}" in
-  "ok")
-    : # noop
-    ;;
-  *)
-    echo "Commit cancelled: unsaved buffers detected (${curl_exit_code}:${http_code}: ${ret})"
-    exit 1
-    ;;
-esac
+if [[ "$curl_exit_code" != 0 || "$http_code" != 200 ]]; then
+  echo "Commit cancelled: Neovim check failed (curl ${curl_exit_code}, HTTP ${http_code})" >&2
+  exit 1
+fi
+if [[ "$ret" != ok ]]; then
+  echo "Commit cancelled: unsaved buffers were not approved" >&2
+  exit 1
+fi
 # vim: ft=zsh
