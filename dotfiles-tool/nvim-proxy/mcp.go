@@ -20,6 +20,8 @@ import (
 func tmuxPID(ctx context.Context, session string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	// A closed session must not resolve to another session sharing its prefix.
+	target := "=" + strings.TrimPrefix(session, "=")
 	candidates := []string{"tmux"}
 	if home, err := os.UserHomeDir(); err == nil {
 		candidates = append(candidates, filepath.Join(home, ".local/bin/tmux"))
@@ -30,7 +32,7 @@ func tmuxPID(ctx context.Context, session string) (int, error) {
 		if err != nil {
 			continue
 		}
-		out, err := exec.CommandContext(ctx, command, "show-environment", "-t", session, "NVIM_PID").Output()
+		out, err := exec.CommandContext(ctx, command, "show-environment", "-t", target, "NVIM_PID").Output()
 		value, found := strings.CutPrefix(strings.TrimSpace(string(out)), "NVIM_PID=")
 		pid, parseErr := strconv.Atoi(value)
 		if err == nil && found && parseErr == nil && pid > 0 {

@@ -1,5 +1,6 @@
 """Exercise :NvimProxyInstall and the default ports in two fresh tmux sessions."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -46,7 +47,13 @@ def verify_mcp_tools(mcp, api, headers, sessions, tmp, run):
         "nvim_save_buffer", "nvim_open_file", "nvim_current_buffer", "nvim_cwd",
         "nvim_current_selection", "nvim_list_items", "nvim_diagnostics", "help_query",
     }
-    assert all("tmux_session" in t["inputSchema"]["required"] and "outputSchema" in t for t in definitions)
+    contract = {tool["name"]: tool for tool in json.loads((ROOT / "dotfiles-tool/nvim-proxy/tools.json").read_text())}
+    for public in definitions:
+        definition = contract[public["name"]]
+        expected = definition["inputSchema"]
+        expected.setdefault("properties", {})["tmux_session"] = {"type": "string", "minLength": 1}
+        expected.setdefault("required", []).append("tmux_session")
+        assert public["inputSchema"] == expected and public["outputSchema"] == definition["outputSchema"], public["name"]
     for name, (pid, address) in sessions.items():
         instances = tool("nvim_instances", name)["instances"]
         assert len(instances) == 2 and [i["pid"] for i in instances if i.get("current")] == [int(pid)]
@@ -93,7 +100,11 @@ def verify_mcp_tools(mcp, api, headers, sessions, tmp, run):
     match = help_result["matches"][0]
     assert match["tag"] == "help" and match["matchedBy"] == "exact" and match["found"] and match["context"]
     assert edit("winnr('$')") == wins and tool("nvim_current_buffer", "second")["bufnr"] == opened["bufnr"]
-    for args in ({}, {"tmux_session": "missing-session"}, {"tmux_session": "first", "unknown": "x"}):
+    tmux_id = run(["tmux", "display-message", "-p", "-t", "first", "#{session_id}"])
+    for session in ("=first", tmux_id):
+        assert [i["pid"] for i in tool("nvim_instances", session)["instances"] if i.get("current")] == [int(sessions["first"][0])]
+    assert not any(i.get("current") for i in tool("nvim_instances", "fir")["instances"])
+    for args in ({}, {"tmux_session": "fir"}, {"tmux_session": "missing-session"}, {"tmux_session": "first", "unknown": "x"}):
         failure = mcp("tools/call", {"name": "nvim_cwd", "arguments": args}, 5)[0]["result"]
         assert failure.get("isError") and "structuredContent" not in failure
     for name, args, code in (("nvim_buffers", {"limit": 0}, 400), ("unknown", {}, 404)):
@@ -306,8 +317,9 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
     def mcp(method, params, ident):
         return api(37126, "mcp", {"jsonrpc": "2.0", "method": method, "params": params, "id": ident}, headers)
 
-    _, reply_headers = mcp("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
-                                          "clientInfo": {"name": "session-test", "version": "1"}}, 1)
+    handshake, reply_headers = mcp("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                                 "clientInfo": {"name": "session-test", "version": "1"}}, 1)
+    assert handshake["result"]["protocolVersion"] == "2025-03-26"
     headers["Mcp-Session-Id"] = reply_headers["Mcp-Session-Id"]
     initialized = Request("http://127.0.0.1:37126/mcp", json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode(), headers)
     with HTTP.open(initialized, timeout=5) as res:
@@ -338,6 +350,32 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
     assert run(["nvim", "--server", address, "--remote-expr", 'exists("*denops#request")']) == "0"
     editor = tmux("display", "-p", "-t", "first:.0", "#{pane_id}")
     other = tmux("display", "-p", "-t", "second:.0", "#{pane_id}")
+
+    @contextmanager
+    def pending_confirmation():
+        caller = HTTPConnection("127.0.0.1", 37125, timeout=3)
+        try:
+            caller.request("POST", "/dirty-bufs", json.dumps({"dir": str(tmp)}), {"X-Nvim-Pid": pid})
+            wait_for(lambda: "Commit anyway?" in tmux("capture-pane", "-p", "-t", editor))
+            yield caller
+        finally:
+            caller.close()
+
+    # Record this operation's real ID so we can deliver a late yes during
+    # the next one. Neither client owns the editor connection.
+    observe = """local m = require('kyoh86.lib.dirty_bufs'); local confirm = m.confirm
+        m.confirm = function(dir, chan, id, ms)
+          m.confirm = confirm
+          vim.g.test_cancelled_choice = {chan, id}
+          return confirm(dir, chan, id, ms)
+        end"""
+    run(["nvim", "--server", address, "--remote-expr", "execute(" + json.dumps("lua " + " ".join(observe.splitlines())) + ")"])
+    with pending_confirmation():
+        with HTTP.open(Request("http://127.0.0.1:37125/dirty-bufs", json.dumps({"dir": str(tmp)}).encode(),
+                               {"X-Nvim-Pid": pid}), timeout=3) as concurrent:
+            assert concurrent.read() == b"skip"
+    wait_for(lambda: "Commit anyway?" not in tmux("capture-pane", "-p", "-t", editor), timeout=3)
+
     def commit(attempt, key=None, clean=False):
         result = tmp / f"commit-{attempt}.result"
         cmd = f"git commit --allow-empty -m {attempt}; print $? > {shlex.quote(str(result))}"
@@ -348,6 +386,11 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
             wait_for(lambda: prompt in tmux("capture-pane", "-p", "-t", editor))
             assert "first.txt" in tmux("capture-pane", "-p", "-t", editor)
             assert prompt not in tmux("capture-pane", "-p", "-t", other)
+            if attempt == "decline":
+                # Use a request for acknowledgement that Go processed the stale
+                # ID before sending the real answer. Lua normally notifies.
+                run(["nvim", "--server", address, "--remote-expr",
+                     "rpcrequest(g:test_cancelled_choice[0], 'dirty_bufs_choice', g:test_cancelled_choice[1], v:true)"])
             if key:
                 if key == "y":
                     time.sleep(1.6)  # A human choice can outlast the ordinary RPC deadline.
@@ -368,7 +411,13 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
     assert commit("clean", clean=True) == "0"
     assert run(["git", "-C", str(tmp), "log", "--format=%s"]) == "clean\naccept"
 
-    run(["nvim", "--server", sessions["first"][1], "--remote-send", "<Cmd>qa!<CR>"])
+    run(["nvim", "--server", address, "--remote-expr", "setline(1, 'disconnect while pending')"])
+    with pending_confirmation() as caller:
+        run(["nvim", "--server", address, "--remote-expr", "chanclose(g:test_cancelled_choice[0])"])
+        assert caller.getresponse().status == 502
+    wait_for(all_routes)
+    wait_for(lambda: "Commit anyway?" not in tmux("capture-pane", "-p", "-t", editor))
+    run(["nvim", "--server", address, "--remote-send", "<Cmd>qa!<CR>"])
     wait_for(lambda: "NVIM_PID=" not in tmux("showenv", "-t", "first"))
     assert "NVIM_SERVER_NAME=" not in tmux("showenv", "-t", "first")
     remaining = sessions["second"][0]

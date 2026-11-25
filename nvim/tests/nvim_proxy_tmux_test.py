@@ -396,6 +396,19 @@ autocmd User Kyoh86TermNotifReceived:* call add(g:proxy_test_events, expand('<am
     verify_zsh()
     verify_dirty_status()
 
+    # A stalled editor loses its channel at the RPC deadline. Only it reconnects.
+    marker = tmp / "first-busy"
+    stall = f"lua vim.fn.writefile({{}}, {json.dumps(str(marker))}); vim.uv.sleep(4000)"
+    with subprocess.Popen(["nvim", "--server", tmp / "first.sock", "--remote-expr", f"execute({json.dumps(stall)})"],
+                          env=env, stdout=subprocess.DEVNULL) as busy:
+        wait_for(marker.exists)
+        stalled = getreg(pid)
+        assert stalled[0] == 502, (pid, stalled)
+        wait_for(lambda: getreg(pid)[0] == 404)
+        assert getreg(editors["second"], "c") == (200, "alpha\nend of selection\n")
+        assert busy.wait(timeout=5) == 0
+    wait_for(lambda: getreg(pid, "d") == (200, "legacy"))
+
     subprocess.run(["nvim", "--server", tmp / "first.sock", "--remote-send", "<Cmd>qa!<CR>"],
                    env=env, check=True)
     wait_for(lambda: getreg(editors["first"])[0] == 404)

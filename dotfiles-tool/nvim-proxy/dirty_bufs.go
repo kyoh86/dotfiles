@@ -66,7 +66,7 @@ func (e *editor) dirtyBufs(w http.ResponseWriter, r *http.Request) {
 		state = "skip"
 		select {
 		case allow := <-choice:
-			if allow {
+			if allow && ctx.Err() == nil {
 				state = "ok"
 			}
 		case <-e.disconnected:
