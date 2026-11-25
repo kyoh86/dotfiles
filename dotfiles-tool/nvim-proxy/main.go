@@ -166,6 +166,15 @@ func (e *editor) scratch(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, "ok", true)
 }
 
+func listenUnix(path string) (net.Listener, error) {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	}
+	return net.Listen("unix", path)
+}
+
 func run(port int) error {
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("invalid port %d", port)
@@ -191,17 +200,16 @@ func run(port int) error {
 	if !info.IsDir() || info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
 		return fmt.Errorf("expected a private socket directory owned by this user: %s", dir)
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%d.sock", port))
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
-		if err := os.Remove(path); err != nil {
-			return err
-		}
-	}
-	rpcListener, err := net.Listen("unix", path)
+	rpcListener, err := listenUnix(filepath.Join(dir, fmt.Sprintf("%d.sock", port)))
 	if err != nil {
 		return err
 	}
 	defer rpcListener.Close()
+	privateListener, err := listenUnix(filepath.Join(dir, fmt.Sprintf("%d.http.sock", port)))
+	if err != nil {
+		return err
+	}
+	defer privateListener.Close()
 
 	p := new(proxy)
 	mux := http.NewServeMux()
@@ -210,7 +218,16 @@ func run(port int) error {
 	mux.HandleFunc("POST /scratch", p.withEditor((*editor).scratch))
 	mux.HandleFunc("POST /open", p.withEditor((*editor).open))
 	mux.HandleFunc("POST /focus-edge", p.withEditor((*editor).focusEdge))
+	env := p.withEditor((*editor).env)
+	mux.HandleFunc("GET /env", env)
+	mux.HandleFunc("POST /env", env)
+	mux.HandleFunc("POST /notify", p.withEditor((*editor).notify))
 	server := &http.Server{Handler: mux, ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second}
+	defer server.Close()
+	go func() {
+		defer httpListener.Close()
+		server.Serve(privateListener)
+	}()
 	go func() {
 		defer httpListener.Close()
 		for {
