@@ -31,12 +31,6 @@ function M.connect(port)
     vim.list_extend(args, { "set-option", "-p", "-t", pane, "@nvim_proxy_pid", pid })
     vim.system(args):wait()
   end
-  vim.api.nvim_create_autocmd("User", {
-    pattern = "DenopsClosed",
-    callback = function()
-      vim.g.nvim_proxy_rpc_port = nil
-    end,
-  })
   connect()
   local timer = vim.fn.timer_start(2000, connect, { ["repeat"] = -1 })
   vim.api.nvim_create_autocmd("VimLeavePre", {

@@ -1,6 +1,0 @@
-{
-  "imports": {
-    "@modelcontextprotocol/sdk": "npm:@modelcontextprotocol/sdk@^1.25.2",
-    "zod": "npm:zod@^4.3.5"
-  }
-}

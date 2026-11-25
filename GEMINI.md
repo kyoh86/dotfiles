@@ -10,8 +10,9 @@
 ## プロジェクト構造
 
 - `nvim/`: Neovimの設定が含まれます。
-    - `denops/`: Deno/TypeScriptで書かれたdenopsプラグインのソースコードとテスト。
+    - `tests/`: Neovim の Lua テストと外部クライアントとの結合テスト。
     - `lua/`: Luaモジュールとプラグイン設定。
+- `dotfiles-tool/nvim-proxy/` に tmux・zsh・Git・Codex と Neovim をつなぐ Go サービスがあります。
 - `setup/`: OS固有の初期設定スクリプト（`arch`, `ubuntu24`, `darwin`など）。
 - `bin/`: 小さなヘルパースクリプト。
 - `dotfiles-agent/`: GitHubの認証情報ヘルパーとして機能するDockerイメージをビルドします。
@@ -19,29 +20,21 @@
 
 ## ビルド、テスト、開発コマンド
 
-- **TypeScript/Deno (`nvim/`ディレクトリで実行):**
-    - `deno task fmt`: TypeScript/JSONCのフォーマット。
-    - `deno task lint`: 静的解析。
-    - `deno task check`: 型チェック。
-    - `deno task test`: denopsのテスト実行（`vim`/`nvim`が`PATH`に必要）。
-    - `deno task update`: denopsの依存関係を更新。
-
-- **Lua:**
-    - `stylua --config stylua/stylua.toml nvim/**/*.lua`: NeovimのLuaファイルをフォーマット。
+- `dotfiles-tool/` で `go test ./nvim-proxy` を実行するとプロキシをビルド・チェックできます。
+- Lua ファイルは `stylua --config-path stylua/stylua.toml <files>` でフォーマットします。
 
 ## コーディングスタイル
 
-- **TypeScript:** Denoのデフォルトスタイルに従います（2スペースインデント、ESモジュール）。テストファイルは `_test.ts` サフィックスを使用します。
 - **Lua:** 2スペースインデントを使用します（`stylua/stylua.toml`参照）。
 - **ファイル名:** 小文字のスネークケースまたはケバブケースを使用し、既存の命名規則に従ってください。
 
 ## テストのガイドライン
 
-- テストは `nvim/denops/**/*_test.ts` に配置します。
-- 変更をプッシュする前に `deno task test` を実行してください。CIと同様に、`DENOPS_TEST_*` 環境変数でVim/Neovimのバイナリパスを指定する必要がある場合があります。
+- Lua のテストはリポジトリのルートで `nvim --headless -u NONE -i NONE -l nvim/tests/<name>_test.lua` を実行します。
+- tmux・zsh・Git・MCP の結合テストは [nvim-proxy の手順](dotfiles-tool/nvim-proxy/README.md) に従います。
 
 ## コミットとプルリクエスト
 
 - コミットメッセージは短く、命令形で記述します（例: `feat: 新機能を追加`, `fix: denopsの環境変数を修正`）。
-- プルリクエストを作成する前に、フォーマット (`deno task fmt`, `stylua`)、リント (`deno task lint`)、型チェック (`deno task check`)、テスト (`deno task test`) を実行してください。
+- プルリクエストを作成する前に、変更した部分のテストと Lua のフォーマットチェックを実行してください。
 - プルリクエストの概要では、変更範囲、影響を受けるプラットフォーム（WSL, macOSなど）、手動での手順（`setup/`のスクリプト実行など）を記述してください。
