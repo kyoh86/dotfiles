@@ -1,10 +1,12 @@
 # nvim-proxy
 
-Neovim で一度 `:NvimProxyInstall` を実行する。Go、Deno と Linux の systemd ユーザーサービスまたは macOS の launchd を使う。コマンドは Go バイナリを Neovim のデータディレクトリにビルドし、`nvim-proxy`（`127.0.0.1:37125`）と Codex 用の `nvim-mcp-proxy`（`127.0.0.1:37126/mcp`）を登録して起動する。旧版を使っていた場合は、更新した設定で Neovim を起動してから同じコマンドを実行する。ほかの起動済み Neovim も設定の更新後に起動し直す。
+Neovim で一度 `:NvimProxyInstall` を実行する。Go と tmux、Linux の systemd ユーザーサービスまたは macOS の launchd を使う。コマンドは Go バイナリを Neovim のデータディレクトリにビルドし、`nvim-proxy`（`127.0.0.1:37125`）と Codex 用の `nvim-mcp-proxy`（`127.0.0.1:37126/mcp`）を登録して起動する。旧版を使っていた場合は、更新した設定で Neovim を起動してから同じコマンドを実行する。ほかの起動済み Neovim も設定の更新後に起動し直す。
 
 いつもどおり tmux セッションを開くと、最初の zsh が Neovim を起動する。Neovim は自分の PID・サーバー名・プロキシ URL をそのセッションに設定する。続いて開くシェルや tmux の操作は同じセッションの Neovim を使う。別の作業は別の tmux セッションを開く。普段の操作にポートの指定は不要。
 
-Git の未保存バッファ検出には Neovim の Lua を使う。移行中の Codex のツール処理には Denops を使い、Go プロキシが対象の Neovim にハンドラの待受ポートを問い合わせる。
+Codex の接続先は `http://127.0.0.1:37126/mcp`。MCP 用サービスは同じ Go バイナリを `-mcp` で起動する。各ツール呼び出しの `tmux_session` からその時点の `NVIM_PID` を取得し、37125 の `POST /rpc` を通して該当する Neovim の Lua を呼び出す。`nvim_instances` は登録一覧のうちそのセッションの PID に `current: true` を付ける。公開する12ツールの引数と戻り値は [tools.json](tools.json) にある。
+
+旧版の MCP サービス定義は `:NvimProxyInstall` を再実行した時点で Go に切り替わる。移行中の `:NvimProxyStatus` などの管理コマンドと healthcheck は引き続き Denops を使う。
 
 ## 動作確認
 
@@ -30,8 +32,8 @@ Neovim で `"ayy` を実行し、1行をレジスタ `a` にコピーする。
 - `POST /scratch` は文字列の `text` と任意の `kind`・`format`・`pane`・`cwd`・`title` を受け取る。JSON 本文の上限は 64 MiB。表示とフォーカス移動は Neovim の既存の Lua モジュールが行う。
 - `POST /dirty-bufs` は絶対パスの `dir` を受け取る。`git status` は `mode: "status"` で対象ディレクトリ配下の未保存ファイルを取得する。端末からの `git commit` は、未保存ファイルがあると同じセッションの Neovim に一覧を表示する。5秒以内に `y` で続行、`n`・Esc・無応答でコミットを中止する。
 - RPC の応答は MessagePack-RPC のリクエスト ID で対応付ける。
-- 終了・切断で登録を破棄する。RPC が1.5秒で完了しない場合は接続を閉じて 502 を返す。Lua は2秒ごとにチャネルの状態を確認し、Go の再起動後も接続し直す。
+- 終了・切断で登録を破棄する。通常の RPC は1.5秒、MCP ツールの処理は最大1分で接続を閉じて 502 を返す。Lua は2秒ごとにチャネルの状態を確認し、Go の再起動後も接続し直す。
 
 回帰テストは dotfiles のルートで `python3 nvim/tests/nvim_proxy_tmux_test.py` を実行する。Go、Neovim、tmux、zsh、jq、curl を使う。
 
-固定ポートと通常の起動順序の回帰テストは `python3 nvim/tests/nvim_proxy_session_test.py` で実行する。サービス定義は一時ディレクトリに生成し、その定義のコマンドを起動する。Deno と denops.vim（`DENOPS_TEST_DENOPS_PATH` または lazy.nvim の既定配置）が必要。Linux で実サービスがポートを使用中なら、依存取得後に `unshare -Urn sh -c 'ip link set lo up && exec python3 nvim/tests/nvim_proxy_session_test.py'` でネットワークを隔離して実行できる。
+固定ポートと通常の起動順序の回帰テストは `python3 nvim/tests/nvim_proxy_session_test.py` で実行する。一時ディレクトリに生成した2つの Go サービスと、Denops を含まない Neovim を起動する。MCP の初期化・12ツール・セッション終了と Git フックの動作を確認する。Linux で実サービスがポートを使用中なら、依存取得後に `unshare -Urn sh -c 'ip link set lo up && exec python3 nvim/tests/nvim_proxy_session_test.py'` でネットワークを隔離して実行できる。

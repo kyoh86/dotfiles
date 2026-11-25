@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import build_opener, ProxyHandler, Request
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +31,86 @@ def wait_for(check, timeout=30):
     raise AssertionError(f"timed out waiting for {check}")
 
 
+def verify_mcp_tools(mcp, api, headers, sessions, tmp, run):
+    def tool(tool_name, session="first", **options):
+        reply, _ = mcp("tools/call", {"name": tool_name, "arguments": {"tmux_session": session, **options}}, 3)
+        result = reply["result"]
+        assert not result.get("isError"), result
+        payload = result["structuredContent"]
+        assert json.loads(result["content"][0]["text"]) == payload
+        return payload
+
+    definitions = mcp("tools/list", {}, 4)[0]["result"]["tools"]
+    assert {t["name"] for t in definitions} == {
+        "nvim_instances", "nvim_buffers", "nvim_reload_buffer", "nvim_get_buffer_content",
+        "nvim_save_buffer", "nvim_open_file", "nvim_current_buffer", "nvim_cwd",
+        "nvim_current_selection", "nvim_list_items", "nvim_diagnostics", "help_query",
+    }
+    assert all("tmux_session" in t["inputSchema"]["required"] and "outputSchema" in t for t in definitions)
+    for name, (pid, address) in sessions.items():
+        instances = tool("nvim_instances", name)["instances"]
+        assert len(instances) == 2 and [i["pid"] for i in instances if i.get("current")] == [int(pid)]
+        assert tool("nvim_cwd", name)["cwd"] == str(tmp)
+        dirty = tool("nvim_buffers", name, dir=str(tmp), modifiedOnly=True)["buffers"]
+        assert [Path(b["name"]).name for b in dirty] == [f"{name}.txt"] and dirty[0]["modified"]
+    # File changes, visual marks, diagnostics and lists belong to the second editor.
+    target = sessions["second"][1]
+    def edit(expr):
+        return run(["nvim", "--server", target, "--remote-expr", expr])
+    changed = tool("nvim_current_buffer", "second")["bufnr"]
+    edit("""luaeval("vim.api.nvim_buf_set_lines(0,0,-1,false,{'日本語','two','three'})")""")
+    content = tool("nvim_get_buffer_content", "second", bufnr=changed, start=2, limit=1)
+    assert (content["lines"], content["total"], content["end"], content["truncated"]) == (["two"], 2, 3, True)
+    assert tool("nvim_reload_buffer", "second", bufnr=changed)["reason"] == "modified"
+    assert tool("nvim_save_buffer", "second", bufnr=changed)["saved"]
+    disk = tmp / "second.txt"
+    assert disk.read_text() == "日本語\ntwo\nthree\n"
+    edit("execute('normal! gg0vl' .. nr2char(27))")
+    assert tool("nvim_current_selection", "second")["text"] == "日本"
+    disk.write_text("from disk\n")
+    edit("execute('set autoread')")
+    assert tool("nvim_reload_buffer", "second", name="second.txt")["reloaded"]
+    assert tool("nvim_get_buffer_content", "second", name="second.txt")["lines"] == ["from disk"]
+    side = tmp / "nested/second.txt"
+    side.parent.mkdir()
+    side.write_text("side\n")
+    opened = tool("nvim_open_file", "second", path=str(side))
+    assert opened["opened"] and not opened["focused"]
+    assert tool("nvim_current_buffer", "second")["bufnr"] == changed
+    ambiguous = tool("nvim_get_buffer_content", "second", name="second.txt")
+    assert ambiguous["reason"] == "ambiguous" and len(ambiguous["candidates"]) == 2
+    assert tool("nvim_get_buffer_content", "second", name=str(side), match="exact")["lines"] == ["side"]
+    assert tool("nvim_open_file", "second", path=str(side), focus=True)["focused"]
+    edit("""luaeval("vim.diagnostic.set(vim.api.nvim_create_namespace('mcp-test'),0,{{lnum=0,col=0,message='fixture',severity=1}})")""")
+    assert [d["message"] for d in tool("nvim_diagnostics", "second", severity="error")["diagnostics"]] == ["fixture"]
+    assert tool("nvim_diagnostics", "first") == {"diagnostics": [], "total": 0}
+    edit("""setqflist([{'bufnr': bufnr(), 'lnum': 1, 'text': 'quickfix'}])""")
+    edit("""setloclist(0, [{'bufnr': bufnr(), 'lnum': 1, 'text': 'loclist'}])""")
+    for kind in ("quickfix", "loclist"):
+        assert tool("nvim_list_items", "second", list=kind)["items"][0]["text"] == kind
+    wins = edit("winnr('$')")
+    help_result = tool("help_query", "second", query="help", context=2, limit=1)
+    match = help_result["matches"][0]
+    assert match["tag"] == "help" and match["matchedBy"] == "exact" and match["found"] and match["context"]
+    assert edit("winnr('$')") == wins and tool("nvim_current_buffer", "second")["bufnr"] == opened["bufnr"]
+    for args in ({}, {"tmux_session": "missing-session"}, {"tmux_session": "first", "unknown": "x"}):
+        failure = mcp("tools/call", {"name": "nvim_cwd", "arguments": args}, 5)[0]["result"]
+        assert failure.get("isError") and "structuredContent" not in failure
+    for name, args, code in (("nvim_buffers", {"limit": 0}, 400), ("unknown", {}, 404)):
+        try:
+            api(37125, "rpc", {"tool": name, "arguments": args}, {"X-Nvim-Pid": sessions["first"][0]})
+            raise AssertionError("invalid RPC accepted")
+        except HTTPError as e:
+            assert e.code == code
+    with HTTP.open(Request("http://127.0.0.1:37126/mcp", headers=headers, method="DELETE"), timeout=5) as res:
+        assert res.status in (200, 204)
+    try:
+        mcp("tools/list", {}, 6)
+        raise AssertionError("closed MCP session accepted")
+    except HTTPError as e:
+        assert e.code == 404
+
+
 def run_test(tmp, stack):
     for port in (37125, 37126):
         with socket.socket() as sock:
@@ -44,12 +124,10 @@ def run_test(tmp, stack):
     zdot.mkdir()
     (config / "nvim").mkdir(parents=True)
     path = os.environ["PATH"]
-    denops = Path(os.environ.get("DENOPS_TEST_DENOPS_PATH", Path.home() / ".local/share/nvim/lazy/denops.vim"))
-    assert (denops / "plugin/denops.vim").is_file(), "set DENOPS_TEST_DENOPS_PATH to a denops.vim checkout"
     env = dict(HOME=str(home), PATH=f"{bin_dir}:{path}", XDG_RUNTIME_DIR=str(tmp),
                XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(home / "data"),
                TMUX_TMPDIR=str(tmp), ZDOTDIR=str(zdot), TERM="xterm-256color",
-               SHELL=shutil.which("zsh"), DENO_DIR=os.environ.get("DENO_DIR", str(Path.home() / ".cache/deno")))
+               SHELL=shutil.which("zsh"))
     for key in ("GOCACHE", "GOMODCACHE"):
         env[key] = subprocess.check_output(["go", "env", key], text=True).strip()
 
@@ -76,11 +154,21 @@ def run_test(tmp, stack):
         with HTTP.open(req, timeout=5) as res:
             return json.load(res), res.headers
 
+    deno = bin_dir / "deno"
+    deno.write_text('#!/bin/sh\ntouch "$HOME/deno-called"\nexit 127\n')
+    deno.chmod(0o755)
+
     # Capture manager calls in the disposable HOME. Launch the generated commands below.
     manager = "launchctl" if sys.platform == "darwin" else "systemctl"
     stub = bin_dir / manager
     stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/manager-calls"\n[ "$1" != print ]\n')
     stub.chmod(0o755)
+    if manager == "launchctl":
+        old_mcp = home / "Library/LaunchAgents/dev.kyoh86.nvim-mcp-proxy.plist"
+    else:
+        old_mcp = config / "systemd/user/nvim-mcp-proxy.service"
+    old_mcp.parent.mkdir(parents=True, exist_ok=True)
+    old_mcp.write_text("legacy Deno service")
     run(["nvim", "--headless", "-i", "NONE", "-u", "NONE", "--cmd", f"set rtp^={ROOT}/nvim",
          "-c", "runtime plugin/nvim-proxy.lua",
          "-c", "lua local ok,err=pcall(vim.cmd.NvimProxyInstall); if not ok then io.stderr:write(tostring(err)); vim.cmd('cquit 1') end", "-c", "qa!"])
@@ -96,22 +184,15 @@ def run_test(tmp, stack):
     assert Path(services["nvim-proxy"][0]).is_file()
     calls = (home / "manager-calls").read_text()
     assert ("bootstrap" if manager == "launchctl" else "restart nvim-proxy.service") in calls
-    assert ("nvim-mcp-proxy.plist" if manager == "launchctl" else "start nvim-mcp-proxy.service") in calls
+    assert services["nvim-mcp-proxy"] == [services["nvim-proxy"][0], "-mcp"]
+    assert ("nvim-mcp-proxy.plist" if manager == "launchctl" else "restart nvim-proxy.service nvim-mcp-proxy.service") in calls
 
     (zdot / ".zshrc").write_text("\n".join("source " + shlex.quote(str(ROOT / "zsh/part" / f"{name}.zsh"))
                                          for name in ("nvim", "nvim_proxy", "zsh_history", "zsh_notify_done", "util/git_status_unsaved")))
-    # Prebundle the unmodified Denops handlers. Its import-map loader fetches
-    # source URLs directly even when Deno has a populated dependency cache.
-    for name in ("mcp", "nvim-proxy"):
-        target = config / "nvim/denops" / name / "main.ts"
-        target.parent.mkdir(parents=True)
-        run(["deno", "bundle", "--platform=deno", "-o", str(target), str(ROOT / "nvim/denops" / name / "main.ts")])
     for folder in ("lua", "plugin"):
         (config / "nvim" / folder).symlink_to(ROOT / "nvim" / folder)
-    (config / "nvim/init.lua").write_text(f"""
-vim.opt.runtimepath:prepend({json.dumps(str(denops))})
+    (config / "nvim/init.lua").write_text("""
 vim.g.nvim_proxy_autostart = 0
-vim.g['denops#server#deno_args'] = {{ '-q', '--no-lock', '-A', '--unstable-kv' }}
 vim.env.GUISE_ADDRESS = 'guise-' .. vim.fn.getpid()
 vim.env.EDITOR = 'editor-' .. vim.fn.getpid()
 vim.env.VISUAL = vim.env.EDITOR
@@ -151,10 +232,10 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
         sessions[name] = (pid, address)
     assert sessions["first"][0] != sessions["second"][0]
 
-    # Denops handlers run in the selected editor, including after Go reconnects.
+    # All routes belong to the selected editor, including after Go reconnects.
     def all_routes():
         records = api(37125, "routes")[0]
-        return {str(r["pid"]) for r in records if "/rpc" in r["routes"] and r["routes"].get("/dirty-bufs") == "MessagePack-RPC"} == {
+        return {str(r["pid"]) for r in records if r["routes"].get("/rpc") == "MessagePack-RPC" and r["routes"].get("/dirty-bufs") == "MessagePack-RPC"} == {
             pid for pid, _ in sessions.values()}
     try:
         wait_for(all_routes)
@@ -174,6 +255,9 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
     _, reply_headers = mcp("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
                                           "clientInfo": {"name": "session-test", "version": "1"}}, 1)
     headers["Mcp-Session-Id"] = reply_headers["Mcp-Session-Id"]
+    initialized = Request("http://127.0.0.1:37126/mcp", json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}).encode(), headers)
+    with HTTP.open(initialized, timeout=5) as res:
+        assert res.status == 202
     for name, (pid, address) in sessions.items():
         run(["nvim", "--server", address, "--remote-expr", f"execute('edit {name}.txt | call setline(1, \"changed\")')"])
         status, _ = api(37125, "dirty-bufs", {"mode": "status", "dir": str(tmp)}, {"X-Nvim-Pid": pid})
@@ -186,10 +270,18 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
         buf = reply["result"]["structuredContent"]
         assert Path(buf["name"]).name == f"{name}.txt", buf
 
+    # The target PID must be resolved again on the next call on the same connection.
+    tmux("set-env", "-t", "first", "NVIM_PID", "2147483647")
+    try:
+        failed, _ = mcp("tools/call", {"name": "nvim_cwd", "arguments": {"tmux_session": "first"}}, 3)
+        assert failed["result"].get("isError") and "Unknown Neovim PID" in failed["result"]["content"][0]["text"]
+    finally:
+        tmux("set-env", "-t", "first", "NVIM_PID", sessions["first"][0])
+    verify_mcp_tools(mcp, api, headers, sessions, tmp, run)
+
     # Exercise Git's actual hook (its stdin is /dev/null even in tmux).
     pid, address = sessions["first"]
-    run(["nvim", "--server", address, "--remote-expr", "denops#server#stop()"])
-    wait_for(lambda: run(["nvim", "--server", address, "--remote-expr", "denops#server#status()"]) == "stopped")
+    assert run(["nvim", "--server", address, "--remote-expr", 'exists("*denops#request")']) == "0"
     editor = tmux("display", "-p", "-t", "first:.0", "#{pane_id}")
     other = tmux("display", "-p", "-t", "second:.0", "#{pane_id}")
     def commit(attempt, key=None, clean=False):
@@ -228,9 +320,10 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
     remaining = sessions["second"][0]
     wait_for(lambda: [str(r["pid"]) for r in api(37125, "routes")[0]] == [remaining])
     assert tmux("showenv", "-t", "second", "NVIM_PID") == f"NVIM_PID={remaining}"
+    assert not (home / "deno-called").exists()
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, ExitStack() as stack:
         run_test(Path(tmp), stack)
-    print("PASS: install, automatic session startup, zsh, Git and MCP routing on default ports")
+    print("PASS: Go services, two tmux sessions, zsh, Git and all 12 MCP tools without Denops")

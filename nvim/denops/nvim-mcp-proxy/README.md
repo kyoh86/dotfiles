@@ -1,4 +1,7 @@
-# nvim-mcp-proxy
+# nvim-mcp-proxy（旧実装）
+
+旧サービス定義を使用中の環境向けの実装。Go 版の構成と切り替え手順は
+[nvim-proxy](../../../dotfiles-tool/nvim-proxy/README.md) にある。
 
 Codex などの MCP client から見る固定エンドポイント。MCP はここで終端し、 Neovim
 への実処理は `nvim-proxy` 経由で各 Neovim の `/rpc` に転送する。

@@ -1,4 +1,7 @@
-# denops RPC server
+# denops RPC server（旧実装）
+
+旧サービス定義を使用中の環境向けの実装。Go 版の構成と切り替え手順は
+[nvim-proxy](../../../dotfiles-tool/nvim-proxy/README.md) にある。
 
 Neovim 内の情報を取得するための内部 RPC サーバ。外部公開用の MCP は
 `nvim-mcp-proxy` が担当し、この denops プラグインは MCP を実装しない。
