@@ -6,7 +6,25 @@ Neovim で一度 `:NvimProxyInstall` を実行する。Go と tmux、Linux の s
 
 Codex の接続先は `http://127.0.0.1:37126/mcp`。MCP 用サービスは同じ Go バイナリを `-mcp` で起動する。各ツール呼び出しの `tmux_session` からその時点の `NVIM_PID` を取得し、37125 の `POST /rpc` を通して該当する Neovim の Lua を呼び出す。`nvim_instances` は登録一覧のうちそのセッションの PID に `current: true` を付ける。公開する12ツールの引数と戻り値は [tools.json](tools.json) にある。
 
-旧版の MCP サービス定義は `:NvimProxyInstall` を再実行した時点で Go に切り替わる。移行中の `:NvimProxyStatus` などの管理コマンドと healthcheck は引き続き Denops を使う。
+## サービスの管理
+
+すべての管理コマンドは Neovim の Lua から実行する。WSL/Linux は systemd ユーザーサービス、macOS はログイン中のユーザーの launchd を使う。導入・更新には Go、稼働確認には curl が必要。
+
+| コマンド | 動作 |
+| --- | --- |
+| `:NvimProxyInstall` | Go バイナリをビルドし、両サービスの定義を書き込んで登録・起動する。旧 Deno 定義から初めて切り替えるときも使える。 |
+| `:NvimProxyUpdate` | 導入済みのバイナリを再ビルドし、置き換えて両サービスを再起動する。旧 Deno を指す登録があれば Go に切り替える。 |
+| `:NvimProxyStart` / `:NvimProxyRestart` | 登録済みの両サービスを起動／再起動する。 |
+| `:NvimProxyEnsure` | 両方の `/health` を確認し、応答が欠けたら起動を要求して再確認する。通常の Neovim 起動時にも非同期で実行する。`g:nvim_proxy_autostart = 0` で起動時の確認を無効化できる。 |
+| `:NvimProxyStatus` / `:checkhealth nvim_proxy` | 両サービスの状態・起動コマンドまたはプログラム・HTTP 応答と、登録された Neovim の PID・ルートを表示する。 |
+| `:NvimProxyLog` | Linux は両サービスの journal の直近100件、macOS は各ログの末尾100行を表示する。 |
+| `:NvimProxyUninstall` | 両サービスを停止・登録解除し、定義とインストール済みバイナリを削除する。 |
+
+バイナリは `stdpath("data")/nvim-proxy/nvim-proxy`。削除する定義は Linux では `${XDG_CONFIG_HOME:-~/.config}/systemd/user/{nvim-proxy,nvim-mcp-proxy}.service`、macOS では `~/Library/LaunchAgents/dev.kyoh86.{nvim-proxy,nvim-mcp-proxy}.plist`。ログは撤去後も journal または `~/Library/Logs/` に残る。
+
+ビルドは一時ファイルで行い、導入・更新の完了前に両方の `/health` の応答を確認する。更新時に再起動や起動後の稼働確認が失敗した場合は、直前の実行ファイルと移行対象だった旧定義を復元して再起動を試みる。復旧の再起動にも失敗した場合や導入が途中で失敗した場合は、エラーに出た管理コマンドの原因を解決し、`:NvimProxyInstall` を再実行する。撤去が途中で失敗した場合も `:NvimProxyUninstall` を再実行できる。
+
+複数の Neovim からの管理操作は同時に1件だけ実行する。Neovim を強制終了して `service.lock` が残った場合は、そのファイルに記録された PID の Neovim が終了したことを確認してからロックを取り除く。更新中断で同じディレクトリに `nvim-proxy.previous` が残った場合は `:NvimProxyInstall` で再導入できる。
 
 ## 動作確認
 
@@ -37,3 +55,5 @@ Neovim で `"ayy` を実行し、1行をレジスタ `a` にコピーする。
 回帰テストは dotfiles のルートで `python3 nvim/tests/nvim_proxy_tmux_test.py` を実行する。Go、Neovim、tmux、zsh、jq、curl を使う。
 
 固定ポートと通常の起動順序の回帰テストは `python3 nvim/tests/nvim_proxy_session_test.py` で実行する。一時ディレクトリに生成した2つの Go サービスと、Denops を含まない Neovim を起動する。MCP の初期化・12ツール・セッション終了と Git フックの動作を確認する。Linux で実サービスがポートを使用中なら、依存取得後に `unshare -Urn sh -c 'ip link set lo up && exec python3 nvim/tests/nvim_proxy_session_test.py'` でネットワークを隔離して実行できる。
+
+サービス管理のエラー時の動作は `nvim --headless -u NONE -i NONE -l nvim/tests/nvim_proxy_lifecycle_test.lua` で検証する。一時ディレクトリと systemd・launchd のテスト用コマンドを使う。

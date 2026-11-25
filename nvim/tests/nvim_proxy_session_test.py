@@ -161,7 +161,14 @@ def run_test(tmp, stack):
     # Capture manager calls in the disposable HOME. Launch the generated commands below.
     manager = "launchctl" if sys.platform == "darwin" else "systemctl"
     stub = bin_dir / manager
-    stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/manager-calls"\n[ "$1" != print ]\n')
+    stub.write_text('''#!/bin/sh
+printf '%s\\n' "$*" >> "$HOME/manager-calls"
+case "$1 $2" in
+  "print "*) test -f "$HOME/manager-ready" && { printf '\\n state = running\\n pid = 123\\n'; exit 0; }
+             echo "Could not find service" >&2; exit 113 ;;
+  "--user show") printf 'ActiveState=active\\nSubState=running\\n' ;;
+esac
+''')
     stub.chmod(0o755)
     if manager == "launchctl":
         old_mcp = home / "Library/LaunchAgents/dev.kyoh86.nvim-mcp-proxy.plist"
@@ -169,37 +176,59 @@ def run_test(tmp, stack):
         old_mcp = config / "systemd/user/nvim-mcp-proxy.service"
     old_mcp.parent.mkdir(parents=True, exist_ok=True)
     old_mcp.write_text("legacy Deno service")
-    run(["nvim", "--headless", "-i", "NONE", "-u", "NONE", "--cmd", f"set rtp^={ROOT}/nvim",
-         "-c", "runtime plugin/nvim-proxy.lua",
-         "-c", "lua local ok,err=pcall(vim.cmd.NvimProxyInstall); if not ok then io.stderr:write(tostring(err)); vim.cmd('cquit 1') end", "-c", "qa!"])
+    calls_file = home / "manager-calls"
     services = {}
-    for name in ("nvim-proxy", "nvim-mcp-proxy"):
-        if manager == "launchctl":
-            with (home / "Library/LaunchAgents" / f"dev.kyoh86.{name}.plist").open("rb") as f:
-                services[name] = plistlib.load(f)["ProgramArguments"]
-        else:
-            unit = (config / "systemd/user" / f"{name}.service").read_text()
-            services[name] = shlex.split(next(line.removeprefix("ExecStart=") for line in unit.splitlines()
-                                             if line.startswith("ExecStart=")))
-    assert Path(services["nvim-proxy"][0]).is_file()
-    calls = (home / "manager-calls").read_text()
-    assert ("bootstrap" if manager == "launchctl" else "restart nvim-proxy.service") in calls
-    assert services["nvim-mcp-proxy"] == [services["nvim-proxy"][0], "-mcp"]
-    assert ("nvim-mcp-proxy.plist" if manager == "launchctl" else "restart nvim-proxy.service nvim-mcp-proxy.service") in calls
+
+    def launch_units():
+        for name in ("nvim-proxy", "nvim-mcp-proxy"):
+            if manager == "launchctl":
+                with (home / "Library/LaunchAgents" / f"dev.kyoh86.{name}.plist").open("rb") as f:
+                    services[name] = plistlib.load(f)["ProgramArguments"]
+            else:
+                unit = (config / "systemd/user" / f"{name}.service").read_text()
+                services[name] = shlex.split(next(line.removeprefix("ExecStart=") for line in unit.splitlines()
+                                                 if line.startswith("ExecStart=")))
+        assert services["nvim-mcp-proxy"] == [services["nvim-proxy"][0], "-mcp"]
+        return start(services["nvim-proxy"]), start(services["nvim-mcp-proxy"])
+
+    def admin(cmd, activation=None):
+        before = calls_file.stat().st_size if calls_file.exists() else 0
+        args = ["nvim", "--headless", "-i", "NONE", "-u", "NONE", "--cmd", f"set rtp^={ROOT}/nvim",
+                "--cmd", "let g:nvim_proxy_autostart=0", "-c", "runtime plugin/nvim-proxy.lua",
+                "-c", f"lua local ok,err=pcall(vim.cmd.{cmd}); if not ok then io.stderr:write(tostring(err)); vim.cmd('cquit 1') end",
+                "-c", "qa!"]
+        with subprocess.Popen(args, env=env, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+            processes = None
+            if activation:
+                wait_for(lambda: proc.poll() is not None or
+                         (calls_file.exists() and activation in calls_file.read_text()[before:]), timeout=60)
+                if proc.poll() is None:
+                    processes = launch_units()
+            _, err = proc.communicate(timeout=60)
+            assert proc.returncode == 0, (cmd, err)
+            return processes
+
+    restart = "restart nvim-proxy.service nvim-mcp-proxy.service"
+    proxy, mcp_service = admin("NvimProxyInstall", ".nvim-mcp-proxy.plist" if manager == "launchctl" else restart)
+    (home / "manager-ready").touch()
+    executable = Path(services["nvim-proxy"][0])
+    installed_inode = executable.stat().st_ino
+    for proc in (proxy, mcp_service):
+        proc.terminate()
+        proc.wait(timeout=5)
+    proxy, mcp_service = admin("NvimProxyUpdate", f"kickstart -k gui/{os.getuid()}/dev.kyoh86.nvim-mcp-proxy" if manager == "launchctl" else restart)
+    assert executable.stat().st_ino != installed_inode
 
     (zdot / ".zshrc").write_text("\n".join("source " + shlex.quote(str(ROOT / "zsh/part" / f"{name}.zsh"))
                                          for name in ("nvim", "nvim_proxy", "zsh_history", "zsh_notify_done", "util/git_status_unsaved")))
     for folder in ("lua", "plugin"):
         (config / "nvim" / folder).symlink_to(ROOT / "nvim" / folder)
     (config / "nvim/init.lua").write_text("""
-vim.g.nvim_proxy_autostart = 0
 vim.env.GUISE_ADDRESS = 'guise-' .. vim.fn.getpid()
 vim.env.EDITOR = 'editor-' .. vim.fn.getpid()
 vim.env.VISUAL = vim.env.EDITOR
 vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
 """)
-    proxy = start(services["nvim-proxy"])
-    start(services["nvim-mcp-proxy"])
     for port in (37125, 37126):
         wait_for(lambda: api(port, "health")[0] == {"status": "ok"})
     stack.callback(lambda: subprocess.run(["tmux", "kill-server"], env=env, capture_output=True))
@@ -246,8 +275,33 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
         raise
     proxy.terminate()
     proxy.wait(timeout=5)
-    start(services["nvim-proxy"])
+    degraded = run(["nvim", "--server", sessions["first"][1], "--remote-expr", "execute('NvimProxyStatus')"])
+    assert "WARNING: nvim-proxy http://127.0.0.1:37125" in degraded and "/routes:" in degraded, degraded
+    assert "http://127.0.0.1:37126/health" in degraded, degraded
+    # Ensure asks the manager to start installed services, then waits for /health.
+    before = (home / "manager-calls").read_text()
+    assert "--user start" not in before and "kickstart gui/" not in before, before
+    run(["nvim", "--server", sessions["first"][1], "--remote-expr", "execute('NvimProxyEnsure')"])
+    def requested_start():
+        extra = (home / "manager-calls").read_text()[len(before):]
+        return ("--user start" if manager == "systemctl" else "kickstart gui/") in extra
+    wait_for(requested_start)
+    proxy = start(services["nvim-proxy"])
     wait_for(all_routes)
+    address = sessions["first"][1]
+    summary = run(["nvim", "--server", address, "--remote-expr", "execute('NvimProxyStatus')"])
+    assert "WARNING:" not in summary and "routes: 2" in summary, summary
+    for _, (pid, _) in sessions.items():
+        assert f"pid {pid} /rpc -> MessagePack-RPC" in summary, summary
+    for port in (37125, 37126):
+        assert f"http://127.0.0.1:{port}/health" in summary, summary
+    run(["nvim", "--server", address, "--remote-expr", "execute('checkhealth nvim_proxy')"])
+    def health_buffer():
+        return run(["nvim", "--server", address, "--remote-expr", "join(getline(1,'$'), nr2char(10))"])
+    wait_for(lambda: "routes: 2" in health_buffer())
+    report = health_buffer()
+    assert "37126/health" in report and "WARNING" not in report and "ERROR" not in report, report
+    run(["nvim", "--server", address, "--remote-expr", "execute('bwipeout!')"])
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     def mcp(method, params, ident):
         return api(37126, "mcp", {"jsonrpc": "2.0", "method": method, "params": params, "id": ident}, headers)
@@ -320,10 +374,15 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
     remaining = sessions["second"][0]
     wait_for(lambda: [str(r["pid"]) for r in api(37125, "routes")[0]] == [remaining])
     assert tmux("showenv", "-t", "second", "NVIM_PID") == f"NVIM_PID={remaining}"
+    for proc in (mcp_service, proxy):
+        proc.terminate()
+        proc.wait(timeout=5)
+    admin("NvimProxyUninstall")
+    assert not executable.exists() and not old_mcp.exists()
     assert not (home / "deno-called").exists()
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, ExitStack() as stack:
         run_test(Path(tmp), stack)
-    print("PASS: Go services, two tmux sessions, zsh, Git and all 12 MCP tools without Denops")
+    print("PASS: service lifecycle and healthcheck, two tmux sessions, zsh, Git and all 12 MCP tools without Denops")

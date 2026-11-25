@@ -16,98 +16,53 @@ if not port:match("^[1-9]%d*$") or tonumber(port) > 65535 then
 end
 require("kyoh86.lib.nvim_proxy").connect(port)
 
-local function denops_notify(method)
-  vim.fn["denops#notify"]("nvim-proxy", method, {})
-end
-
-local function denops_request(method)
-  if vim.fn.exists("*denops#request") == 0 then
-    vim.notify("denops is not available", vim.log.levels.WARN, { title = "nvim-proxy" })
-    return nil
-  end
-  local ok, data = pcall(vim.fn["denops#request"], "nvim-proxy", method, {})
-  if not ok then
-    vim.notify("nvim-proxy status unavailable", vim.log.levels.WARN, { title = "nvim-proxy" })
-    return nil
-  end
-  return data
-end
-
-local function show_status()
-  local status = denops_request("status")
-  if type(status) ~= "table" then
-    return
-  end
-  local service = status.service or {}
-  if service.message then
-    vim.api.nvim_echo({ { "nvim-proxy: " .. service.message } }, false, {})
-  end
-  local detail = service.detail or {}
-  if type(detail.command) == "string" then
-    vim.api.nvim_echo({ { ("service command: %s"):format(detail.command) } }, false, {})
-    if type(detail.output) == "string" then
-      if detail.output == "" then
-        vim.api.nvim_echo({ { "  (no output)" } }, false, {})
-      else
-        for _, line in ipairs(vim.split(detail.output, "\n", { plain = true, trimempty = true })) do
-          vim.api.nvim_echo({ { "  " .. line } }, false, {})
-        end
-      end
-    end
-  end
-  local proxy = status.proxy or {}
-  if proxy.message then
-    vim.api.nvim_echo({ { proxy.message } }, false, {})
-  end
-  local routes = status.routes or {}
-  vim.api.nvim_echo({ { ("routes: %d"):format(#routes) } }, false, {})
-  for _, entry in ipairs(routes) do
-    local pid = entry.pid or 0
-    local route_map = entry.routes or {}
-    for path, target in pairs(route_map) do
-      vim.api.nvim_echo({ { ("- pid %s %s -> %s"):format(pid, path, target) } }, false, {})
-    end
+local function lifecycle(action)
+  return function()
+    require("kyoh86.lib.nvim_proxy_install")[action]()
   end
 end
 
-local function show_log()
-  local log = denops_request("log")
-  if type(log) ~= "table" then
-    return
-  end
-  local message = log.message or "log unavailable"
-  vim.api.nvim_echo({ { ("nvim-proxy: %s"):format(message) } }, false, {})
-  local detail = log.detail or {}
-  if type(detail.command) == "string" then
-    vim.api.nvim_echo({ { ("log command: %s"):format(detail.command) } }, false, {})
-  end
-  if type(detail.output) == "string" then
-    if detail.output == "" then
-      vim.api.nvim_echo({ { "  (no output)" } }, false, {})
-    else
-      for _, line in ipairs(vim.split(detail.output, "\n", { plain = true, trimempty = true })) do
-        vim.api.nvim_echo({ { "  " .. line } }, false, {})
-      end
-    end
-  end
+local function services()
+  return require("kyoh86.lib.nvim_proxy_service")
 end
 
-vim.api.nvim_create_user_command("NvimProxyInstall", function()
-  require("kyoh86.lib.nvim_proxy_install").install()
-end, {})
-
-vim.api.nvim_create_user_command("NvimProxyStart", function()
-  denops_notify("start")
-end, {})
-
-vim.api.nvim_create_user_command("NvimProxyRestart", function()
-  denops_notify("restart")
-end, {})
-
+for _, name in ipairs({ "Install", "Update", "Uninstall" }) do
+  vim.api.nvim_create_user_command("NvimProxy" .. name, lifecycle(name:lower()), {})
+end
+for _, action in ipairs({ "Start", "Restart" }) do
+  vim.api.nvim_create_user_command("NvimProxy" .. action, function()
+    services().control(action:lower())
+  end, {})
+end
 vim.api.nvim_create_user_command("NvimProxyEnsure", function()
-  denops_notify("ensure")
+  services().ensure()
+end, {})
+vim.api.nvim_create_user_command("NvimProxyStatus", function()
+  local lines = {}
+  local function add(message)
+    table.insert(lines, message)
+  end
+  services().report({
+    ok = add,
+    info = add,
+    warn = function(message)
+      add("WARNING: " .. message)
+    end,
+  })
+  vim.api.nvim_echo({ { table.concat(lines, "\n") } }, true, {})
+end, {})
+vim.api.nvim_create_user_command("NvimProxyLog", function()
+  vim.api.nvim_echo({ { services().log() } }, true, {})
 end, {})
 
-vim.api.nvim_create_user_command("NvimProxyStatus", show_status, {})
-
-vim.api.nvim_create_user_command("NvimProxyLog", show_log, {})
+-- A separate development port has its own proxy and no managed services.
+if vim.g.nvim_proxy_autostart ~= 0 and port == "37125" then
+  local function ensure()
+    services().ensure()
+  end
+  if vim.v.vim_did_enter == 1 then
+    vim.schedule(ensure)
+  else
+    vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = ensure })
+  end
+end

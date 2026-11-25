@@ -7,6 +7,9 @@ end
 function M.request(opts, callback)
   assert(type(opts.url) == "string" and opts.url:match("^https?://"), "Invalid HTTP URL")
   local lines = { "silent", "show-error", 'proto = "=http,https"', "retry = 0", "max-redirs = 0", "connect-timeout = 10", "max-time = " .. tostring((opts.timeout_ms or 30000) / 1000), "url = " .. quoted(opts.url), "request = " .. quoted(opts.method or "GET"), 'write-out = "\\n%{http_code}"' }
+  if opts.noproxy then
+    lines[#lines + 1] = "noproxy = " .. quoted(opts.noproxy)
+  end
   for name, value in pairs(opts.headers or {}) do
     assert(name:match("^[%w-]+$") and not value:find("[\r\n]"), "Invalid HTTP header")
     lines[#lines + 1] = "header = " .. quoted(name .. ": " .. value)
