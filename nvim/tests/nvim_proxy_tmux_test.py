@@ -1,5 +1,6 @@
-"""Exercise tmux operations against two isolated editors."""
+"""Exercise tmux and zsh operations against two isolated editors."""
 from contextlib import ExitStack, contextmanager
+import base64
 import json
 import os
 from pathlib import Path
@@ -76,6 +77,65 @@ def run_test(tmp, stack):
     def nvim_eval(session, expr):
         return json.loads(subprocess.check_output(
             ["nvim", "--server", tmp / f"{session}.sock", "--remote-expr", f"json_encode({expr})"], env=env))
+
+    def verify_zsh():
+        zdot = tmp / "zdot"
+        zdot.mkdir()
+        parts = ROOT / "zsh/part"
+        (zdot / ".zshrc").write_text("\n".join(
+            "source " + shlex.quote(str(parts / part))
+            for part in ("nvim_proxy.zsh", "zsh_history.zsh", "zsh_prompt.zsh", "zsh_notify_done.zsh")))
+        special = "editor's $HOME\nsecond line"
+        for session in editors:
+            setup = f"""let $GUISE_ADDRESS = 'guise-{session}'
+let $EDITOR = 'editor-{session}'
+let $VISUAL = 'visual-{session}'
+let $NVIM_PROXY_SAMPLE = {json.dumps(special)}
+let $NVIM_PROXY_UNSET = ''
+let g:proxy_test_events = []
+autocmd User Kyoh86TermNotifReceived:* call add(g:proxy_test_events, expand('<amatch>'))"""
+            nvim_eval(session, f"execute({json.dumps(setup)})")
+
+        for session in editors:
+            pid = editors[session]
+            shell_env = dict(env, NVIM_PID=pid, ZDOTDIR=str(zdot), TERM="dumb",
+                             NVIM_PROXY_URL=f"http://127.0.0.1:{port}", NVIM_PROXY_GETREG_PORT="1")
+            commands = []
+            if session == "second":
+                shell_env.update(NVIM_PROXY_GO_PORT=port, NVIM_PROXY_URL="http://127.0.0.1:1")
+                commands.extend([
+                    "nvim_proxy_import_env NVIM_PROXY_SAMPLE || exit 31",
+                    'print -rn -- "$NVIM_PROXY_SAMPLE" > "$HOME/imported-sample"',
+                    "NVIM_PROXY_SAMPLE=original",
+                    "nvim_proxy_import_env --require-all NVIM_PROXY_SAMPLE NVIM_PROXY_UNSET && exit 32",
+                    '[[ $NVIM_PROXY_SAMPLE == original ]] || exit 33',
+                ])
+            failed = f"print -r -- '完了 {session}' >/dev/null; (exit 23)"
+            commands.extend([
+                f'[[ $GUISE_ADDRESS == guise-{session} && $EDITOR == editor-{session} && $VISUAL == visual-{session} && $REACT_EDITOR == $EDITOR ]] || exit 34',
+                failed, "true", "exit 0",
+            ])
+            shell = subprocess.run(["zsh", "-di"], input="\n".join(commands) + "\n", text=True,
+                                   env=shell_env, capture_output=True, timeout=15)
+            assert shell.returncode == 0, (session, shell.returncode, shell.stderr)
+            events = nvim_eval(session, "g:proxy_test_events")
+            for code, command in [(23, failed), (0, "true")]:
+                encoded = base64.urlsafe_b64encode(command.encode()).decode().rstrip("=")
+                event = f"Kyoh86TermNotifReceived:precmd:{code}::{encoded}"
+                assert event in events
+                if code:
+                    other = "first" if session == "second" else "second"
+                    assert event not in nvim_eval(other, "g:proxy_test_events")
+
+        assert (tmp / "imported-sample").read_text() == special
+        pid = editors["second"]
+        url = f"http://127.0.0.1:{port}/env?name=EDITOR&names=VISUAL,EDITOR&name=bad-name"
+        with http.open(Request(url, headers={"X-Nvim-Pid": pid}), timeout=3) as response:
+            assert json.load(response) == {"env": {"EDITOR": "editor-second", "VISUAL": "visual-second"}}
+        assert request(pid, "env", {"names": ["NVIM_PROXY_SAMPLE"]})[0] == 403
+        assert request(pid, "env", {"names": [None, "bad-name"]}) == (200, {"env": {}})
+        assert request(pid, "env", {})[0] == 400
+        assert request(pid, "notify", {"event": "invalid event"})[0] == 400
 
     @contextmanager
     def control_client(session):
@@ -312,6 +372,7 @@ def run_test(tmp, stack):
     start_proxy()
     for session in editors:
         verify_paste(session)
+    verify_zsh()
 
     subprocess.run(["nvim", "--server", tmp / "first.sock", "--remote-send", "<Cmd>qa!<CR>"],
                    env=env, check=True)
@@ -320,6 +381,8 @@ def run_test(tmp, stack):
     assert request(pid, "scratch", {"text": "stale"})[0] == 404
     assert request(pid, "open", {"kind": "file", "target": "stale.txt"})[0] == 404
     assert request(pid, "focus-edge", {"direction": "j"})[0] == 404
+    assert request(pid, "env", {"names": ["EDITOR"]})[0] == 404
+    assert request(pid, "notify", {"event": "UserEvent"})[0] == 404
     assert getreg(editors["second"], "c") == (200, "alpha\nend of selection\n")
     verify_paste("second")
     # With the trial disabled the tmux helper must still honor the legacy URL.
@@ -334,4 +397,4 @@ def run_test(tmp, stack):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, ExitStack() as stack:
         run_test(Path(tmp), stack)
-    print("PASS: tmux register, scrollback, open and focus routing, reconnection and disconnect cleanup")
+    print("PASS: tmux and zsh routing, environment imports, command notifications, reconnection and disconnect cleanup")
