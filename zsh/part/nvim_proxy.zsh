@@ -5,9 +5,13 @@ typeset -g _NVIM_PROXY_IMPORTED_GUISE_PID=""
 function _nvim_proxy_post {
     local route="$1" url="${NVIM_PROXY_URL:-}" port="${NVIM_PROXY_GO_PORT:-}"
     local -a transport=(--location)
+    local dir="${XDG_RUNTIME_DIR:-/tmp}/nvim-proxy-$EUID"
+    if [[ -z "$port" && "$url" == http://127.0.0.1:<1-65535> ]]; then
+        local service_port="${url##*:}"
+        [[ ! -S "$dir/$service_port.http.sock" ]] || port="$service_port"
+    fi
     if [[ -n "$port" ]]; then
         [[ "$port" == <1-65535> && "$port" != 0* ]] || return 1
-        local dir="${XDG_RUNTIME_DIR:-/tmp}/nvim-proxy-$EUID"
         local -A info
         zmodload -F zsh/stat b:zstat && zstat -L -H info -- "$dir" 2>/dev/null || return 1
         (( info[uid] == EUID && (info[mode] & 8#170777) == 8#40700 )) || return 1

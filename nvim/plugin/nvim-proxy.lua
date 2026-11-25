@@ -7,13 +7,14 @@ local port = vim.env.NVIM_PROXY_GO_PORT
 if not port or port == "" then
   port = vim.env.NVIM_PROXY_GETREG_PORT
 end
-if port and port ~= "" then
-  if port:match("^[1-9]%d*$") and tonumber(port) <= 65535 then
-    require("kyoh86.lib.nvim_proxy").connect(port)
-  else
-    vim.notify("Invalid Neovim proxy port: " .. port, vim.log.levels.WARN)
-  end
+if not port or port == "" then
+  port = "37125"
 end
+if not port:match("^[1-9]%d*$") or tonumber(port) > 65535 then
+  vim.notify("Invalid Neovim proxy port: " .. port, vim.log.levels.WARN)
+  port = "37125"
+end
+require("kyoh86.lib.nvim_proxy").connect(port)
 
 local function denops_notify(method)
   vim.fn["denops#notify"]("nvim-proxy", method, {})
@@ -92,7 +93,7 @@ local function show_log()
 end
 
 vim.api.nvim_create_user_command("NvimProxyInstall", function()
-  denops_notify("install")
+  require("kyoh86.lib.nvim_proxy_install").install()
 end, {})
 
 vim.api.nvim_create_user_command("NvimProxyStart", function()

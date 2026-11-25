@@ -1,7 +1,6 @@
 import * as vars from "@denops/std/variable";
 import * as fn from "@denops/std/function";
 import type { Denops } from "@denops/std";
-import { fromFileUrl } from "@std/path";
 const DEFAULT_PROXY_URL = "http://127.0.0.1:37125";
 const DEFAULT_MCP_PROXY_URL = "http://127.0.0.1:37126";
 const SYSTEMD_SERVICE_NAME = "nvim-proxy.service";
@@ -13,9 +12,6 @@ const REGISTER_BACKOFF_BASE_MS = 200;
 
 export async function main(denops: Denops): Promise<void> {
   denops.dispatcher = {
-    install: async () => {
-      await installService(denops);
-    },
     start: async () => {
       await startService();
     },
@@ -40,28 +36,8 @@ export async function main(denops: Denops): Promise<void> {
 
   const pid = await fn.getpid(denops);
 
-  await vars.e.set(denops, "NVIM_PROXY_URL", DEFAULT_PROXY_URL);
-  await vars.e.set(denops, "NVIM_PID", String(pid));
-
-  if (Deno.env.get("TMUX")) {
-    await Promise.all([
-      setTmuxEnv("NVIM_PROXY_URL", DEFAULT_PROXY_URL),
-      setTmuxEnv("NVIM_PID", String(pid)),
-    ]);
-  }
-
+  // The Lua plugin publishes the PID and URL to the initiating tmux session.
   await startLocalServer(denops, pid);
-}
-
-async function setTmuxEnv(key: string, value: string) {
-  const command = new Deno.Command("tmux", {
-    args: ["set-environment", key, value],
-  });
-  const { code, stdout, stderr } = await command.output();
-  if (code !== 0) {
-    console.log(new TextDecoder().decode(stdout));
-    console.log(new TextDecoder().decode(stderr));
-  }
 }
 
 async function startLocalServer(denops: Denops, pid: number) {
@@ -388,7 +364,7 @@ async function registerLocalRouteOnce(
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
-    return res.ok;
+    return res.ok || res.status === 410;
   } catch {
     return false;
   }
@@ -470,162 +446,6 @@ async function restartService() {
   }
 }
 
-async function installService(denops: Denops) {
-  switch (Deno.build.os) {
-    case "linux":
-      await installSystemdService(denops);
-      break;
-    case "darwin":
-      await installLaunchdService(denops);
-      break;
-    default:
-      console.error("nvim-proxy: unsupported OS for service install.");
-  }
-}
-
-async function installSystemdService(denops: Denops) {
-  const home = Deno.env.get("HOME");
-  if (!home) {
-    console.error("nvim-proxy: HOME is not set.");
-    return;
-  }
-  const servicePath = `${home}/.config/systemd/user/${SYSTEMD_SERVICE_NAME}`;
-  const mcpServicePath =
-    `${home}/.config/systemd/user/${MCP_SYSTEMD_SERVICE_NAME}`;
-  const proxyPath = resolveProxyPath();
-  const mcpProxyPath = resolveMcpProxyPath();
-  const denoCommand = await vars.g.get(denops, "nvim_proxy_deno_command", [
-    Deno.execPath(),
-  ]);
-  const content = [
-    "[Unit]",
-    "Description=Neovim proxy",
-    "",
-    "[Service]",
-    `ExecStart=${denoCommand.join(" ")} run -A --no-lock ${proxyPath}`,
-    "Restart=on-failure",
-    "",
-    "[Install]",
-    "WantedBy=default.target",
-    "",
-  ].join("\n");
-  const mcpContent = [
-    "[Unit]",
-    "Description=Neovim MCP proxy",
-    "After=nvim-proxy.service",
-    "",
-    "[Service]",
-    `ExecStart=${denoCommand.join(" ")} run -A --no-lock ${mcpProxyPath}`,
-    "Restart=on-failure",
-    "",
-    "[Install]",
-    "WantedBy=default.target",
-    "",
-  ].join("\n");
-  await Deno.mkdir(`${home}/.config/systemd/user`, { recursive: true });
-  await Deno.writeTextFile(servicePath, content);
-  await Deno.writeTextFile(mcpServicePath, mcpContent);
-  await runCommand(["systemctl", "--user", "daemon-reload"]);
-  await runCommand([
-    "systemctl",
-    "--user",
-    "enable",
-    "--now",
-    SYSTEMD_SERVICE_NAME,
-  ]);
-  await runCommand([
-    "systemctl",
-    "--user",
-    "enable",
-    "--now",
-    MCP_SYSTEMD_SERVICE_NAME,
-  ]);
-}
-
-async function installLaunchdService(denops: Denops) {
-  const home = Deno.env.get("HOME");
-  const uid = await resolveUid();
-  if (!home || uid === undefined) {
-    console.error("nvim-proxy: HOME/UID is not available.");
-    return;
-  }
-  const plistPath = `${home}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist`;
-  const mcpPlistPath =
-    `${home}/Library/LaunchAgents/${MCP_LAUNCHD_LABEL}.plist`;
-  const proxyPath = resolveProxyPath();
-  const mcpProxyPath = resolveMcpProxyPath();
-  const denoCommand = await vars.g.get(denops, "nvim_proxy_deno_command", [
-    Deno.execPath(),
-  ]);
-  const stdoutPath = `${home}/Library/Logs/nvim-proxy.log`;
-  const stderrPath = `${home}/Library/Logs/nvim-proxy.err.log`;
-  const mcpStdoutPath = `${home}/Library/Logs/nvim-mcp-proxy.log`;
-  const mcpStderrPath = `${home}/Library/Logs/nvim-mcp-proxy.err.log`;
-  const plist = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0">',
-    "<dict>",
-    "  <key>Label</key>",
-    `  <string>${LAUNCHD_LABEL}</string>`,
-    "  <key>ProgramArguments</key>",
-    "  <array>",
-    ...(denoCommand.map((s) => `    <string>${s}</string>`)),
-    "    <string>run</string>",
-    "    <string>-A</string>",
-    "    <string>--no-lock</string>",
-    `    <string>${proxyPath}</string>`,
-    "  </array>",
-    "  <key>RunAtLoad</key>",
-    "  <true/>",
-    "  <key>KeepAlive</key>",
-    "  <true/>",
-    "  <key>StandardOutPath</key>",
-    `  <string>${stdoutPath}</string>`,
-    "  <key>StandardErrorPath</key>",
-    `  <string>${stderrPath}</string>`,
-    "</dict>",
-    "</plist>",
-    "",
-  ].join("\n");
-  const mcpPlist = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0">',
-    "<dict>",
-    "  <key>Label</key>",
-    `  <string>${MCP_LAUNCHD_LABEL}</string>`,
-    "  <key>ProgramArguments</key>",
-    "  <array>",
-    ...(denoCommand.map((s) => `    <string>${s}</string>`)),
-    "    <string>run</string>",
-    "    <string>-A</string>",
-    "    <string>--no-lock</string>",
-    `    <string>${mcpProxyPath}</string>`,
-    "  </array>",
-    "  <key>RunAtLoad</key>",
-    "  <true/>",
-    "  <key>KeepAlive</key>",
-    "  <true/>",
-    "  <key>StandardOutPath</key>",
-    `  <string>${mcpStdoutPath}</string>`,
-    "  <key>StandardErrorPath</key>",
-    `  <string>${mcpStderrPath}</string>`,
-    "</dict>",
-    "</plist>",
-    "",
-  ].join("\n");
-  await Deno.mkdir(`${home}/Library/LaunchAgents`, { recursive: true });
-  await Deno.writeTextFile(plistPath, plist);
-  await Deno.writeTextFile(mcpPlistPath, mcpPlist);
-  await runCommand(["launchctl", "bootstrap", `gui/${uid}`, plistPath]);
-  await runCommand(["launchctl", "bootstrap", `gui/${uid}`, mcpPlistPath]);
-  await runCommand(["launchctl", "enable", `gui/${uid}/${LAUNCHD_LABEL}`]);
-  await runCommand(["launchctl", "enable", `gui/${uid}/${MCP_LAUNCHD_LABEL}`]);
-  await startLaunchdService(LAUNCHD_LABEL);
-  await startLaunchdService(MCP_LAUNCHD_LABEL);
-}
-
 async function startLaunchdService(label: string) {
   const uid = await resolveUid();
   if (uid === undefined) {
@@ -637,14 +457,6 @@ async function startLaunchdService(label: string) {
     "-k",
     `gui/${uid}/${label}`,
   ]);
-}
-
-function resolveProxyPath() {
-  return fromFileUrl(new URL("./proxy.ts", import.meta.url));
-}
-
-function resolveMcpProxyPath() {
-  return fromFileUrl(new URL("../nvim-mcp-proxy/proxy.ts", import.meta.url));
 }
 
 async function resolveUid() {
