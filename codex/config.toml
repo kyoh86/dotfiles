@@ -3,8 +3,8 @@ update_on_startup = false
 sandbox_mode = "workspace-write"
 personality = "pragmatic"
 web_search = "cached"
-model = "gpt-6.1-sol"
-model_reasoning_effort = "low"
+model = "gpt-6.2-astra"
+model_reasoning_effort = "xhigh"
 
 [features]
 shell_snapshot = true
@@ -869,6 +869,39 @@ trust_level = "trusted"
 trust_level = "trusted"
 
 [projects."/home/kyoh86/dev/gh/kyoh86/kyoh86.dev/.wt/main"]
+trust_level = "trusted"
+
+[projects."github.com/kyoh86/enhance-x"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/enhance-x/.wt/main"]
+trust_level = "trusted"
+
+[projects."github.com/kyoh86/twitch-latency-mitigator"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/twitch-latency-mitigator/.wt/main"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/switchbot-panel"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/OpenWonderLabs/SwitchBotAPI/.wt/main"]
+trust_level = "trusted"
+
+[projects."github.com/kyoh86/stream-ended"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/stream-ended/.wt/main"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/cut-stgr/.wt/main"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/upmind-inc/upmind-server/.wt/athlete"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/dunit/.wt/main"]
 trust_level = "trusted"
 
 [marketplaces.openai-bundled]
