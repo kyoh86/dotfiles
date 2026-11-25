@@ -43,6 +43,7 @@ export async function main(denops: Denops): Promise<void> {
       port,
       handler,
       onListen: async ({ port }) => {
+        await vars.g.set(denops, "nvim_proxy_rpc_port", port);
         await registerToProxy(denops, { port });
       },
     });
@@ -121,7 +122,7 @@ async function registerOnce(
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
-    return res.ok;
+    return res.ok || res.status === 410;
   } catch {
     return false;
   }

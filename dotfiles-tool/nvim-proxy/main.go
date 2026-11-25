@@ -213,6 +213,13 @@ func run(port int) error {
 
 	p := new(proxy)
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, "status", "ok") })
+	mux.HandleFunc("GET /routes", p.routes)
+	mux.HandleFunc("POST /register", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusGone, "error", "Editors register over MessagePack-RPC")
+	})
+	mux.HandleFunc("POST /rpc", p.withEditor((*editor).denops))
+	mux.HandleFunc("POST /dirty-bufs", p.withEditor((*editor).denops))
 	mux.HandleFunc("POST /getreg", p.withEditor((*editor).getreg))
 	mux.HandleFunc("POST /setreg", p.withEditor((*editor).setreg))
 	mux.HandleFunc("POST /scratch", p.withEditor((*editor).scratch))
@@ -242,7 +249,7 @@ func run(port int) error {
 }
 
 func main() {
-	port := flag.Int("port", 37127, "loopback HTTP port")
+	port := flag.Int("port", 37125, "loopback HTTP port")
 	flag.Parse()
 	if err := run(*port); err != nil {
 		log.Fatal(err)
