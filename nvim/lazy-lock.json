@@ -8,7 +8,6 @@
   "climbdir.nvim": { "branch": "main", "commit": "800e07126dda25c5503d8a63fbaf22778d5055cc" },
   "conflict-marker.vim": { "branch": "master", "commit": "62742b2ffe7a433988759c67b5c5a22eff74a14b" },
   "curtain.nvim": { "branch": "main", "commit": "fe573a05f4caba240e22916893952a42a552b884" },
-  "denops.vim": { "branch": "main", "commit": "121d53056bb1e3705796559eb9881417928cf9a5" },
   "dial.nvim": { "branch": "master", "commit": "f2634758455cfa52a8acea6f142dcd6271a1bf57" },
   "fidget.nvim": { "branch": "main", "commit": "0ba1e16d07627532b6cae915cc992ecac249fb97" },
   "gitsigns.nvim": { "branch": "main", "commit": "c0862d382a35b7b45757d8d151a6a634c09bf3ce" },
