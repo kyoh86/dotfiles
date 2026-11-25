@@ -1,0 +1,487 @@
+[
+  {
+    "name": "nvim_instances",
+    "title": "List Neovim instances",
+    "description": "List Neovim instances registered in nvim-proxy for the given tmux_session.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "instances": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pid": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "hasRpc": { "type": "boolean" },
+              "current": { "type": "boolean" },
+              "routes": {
+                "type": "object",
+                "propertyNames": { "type": "string" },
+                "additionalProperties": { "type": "string" }
+              }
+            },
+            "required": ["pid", "hasRpc", "routes"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["instances"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_buffers",
+    "title": "List Neovim buffers",
+    "description": "Return buffers from the selected Neovim instance.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dir": { "type": "string" },
+        "modifiedOnly": { "type": "boolean" },
+        "limit": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "buffers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "modified": { "type": "boolean" },
+              "buftype": { "type": "string" },
+              "listed": { "type": "boolean" },
+              "loaded": { "type": "boolean" }
+            },
+            "required": ["name", "bufnr", "modified", "buftype", "listed", "loaded"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["total", "buffers"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_reload_buffer",
+    "title": "Reload buffer from disk",
+    "description": "Reload a buffer without changing the current window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "name": { "type": "string" },
+        "match": {
+          "type": "string",
+          "enum": ["exact", "suffix", "contains"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "name": { "type": "string" },
+        "reason": { "type": "string" },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "name": { "type": "string" }
+            },
+            "required": ["bufnr", "name"],
+            "additionalProperties": false
+          }
+        },
+        "reloaded": { "type": "boolean" }
+      },
+      "required": ["bufnr", "name", "reloaded"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_get_buffer_content",
+    "title": "Get buffer content",
+    "description": "Return buffer lines without changing the current window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "name": { "type": "string" },
+        "match": {
+          "type": "string",
+          "enum": ["exact", "suffix", "contains"]
+        },
+        "start": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 },
+        "end": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 },
+        "limit": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "name": { "type": "string" },
+        "reason": { "type": "string" },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "name": { "type": "string" }
+            },
+            "required": ["bufnr", "name"],
+            "additionalProperties": false
+          }
+        },
+        "start": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "end": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "total": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "truncated": { "type": "boolean" },
+        "lines": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "required": ["bufnr", "name", "start", "end", "total", "truncated", "lines"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_save_buffer",
+    "title": "Save buffer",
+    "description": "Write a buffer to disk without changing the current window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "name": { "type": "string" },
+        "match": {
+          "type": "string",
+          "enum": ["exact", "suffix", "contains"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "name": { "type": "string" },
+        "reason": { "type": "string" },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "name": { "type": "string" }
+            },
+            "required": ["bufnr", "name"],
+            "additionalProperties": false
+          }
+        },
+        "saved": { "type": "boolean" }
+      },
+      "required": ["bufnr", "name", "saved"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_open_file",
+    "title": "Open file",
+    "description": "Open a file in the selected Neovim instance.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string" },
+        "focus": { "type": "boolean" }
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "name": { "type": "string" },
+        "opened": { "type": "boolean" },
+        "focused": { "type": "boolean" },
+        "reason": { "type": "string" }
+      },
+      "required": ["bufnr", "name", "opened", "focused"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_current_buffer",
+    "title": "Get current buffer",
+    "description": "Return the current buffer and cursor position.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "modified": { "type": "boolean" },
+        "cursor": {
+          "type": "object",
+          "properties": {
+            "line": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+            "col": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+          },
+          "required": ["line", "col"],
+          "additionalProperties": false
+        },
+        "cwd": { "type": "string" }
+      },
+      "required": ["name", "bufnr", "modified", "cursor", "cwd"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_cwd",
+    "title": "Get Neovim working directory",
+    "description": "Return the current working directory in Neovim.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "cwd": { "type": "string" }
+      },
+      "required": ["cwd"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_current_selection",
+    "title": "Get current selection",
+    "description": "Return the current visual selection, if any.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "hasSelection": { "type": "boolean" },
+        "mode": { "type": "string" },
+        "start": {
+          "type": "object",
+          "properties": {
+            "line": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+            "col": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+          },
+          "required": ["line", "col"],
+          "additionalProperties": false
+        },
+        "end": {
+          "type": "object",
+          "properties": {
+            "line": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+            "col": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+          },
+          "required": ["line", "col"],
+          "additionalProperties": false
+        },
+        "lines": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "text": { "type": "string" }
+      },
+      "required": ["hasSelection", "mode", "lines", "text"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_list_items",
+    "title": "Get quickfix or loclist items",
+    "description": "Return quickfix or location list items.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "list": {
+          "type": "string",
+          "enum": ["quickfix", "loclist"]
+        },
+        "winid": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 },
+        "limit": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "list": { "type": "string" },
+        "title": { "type": "string" },
+        "total": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "filename": { "type": "string" },
+              "lnum": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "col": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "end_lnum": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "end_col": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "text": { "type": "string" },
+              "type": { "type": "string" },
+              "valid": { "type": "boolean" }
+            },
+            "required": ["bufnr", "filename", "lnum", "col", "text", "valid"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["list", "total", "items"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "nvim_diagnostics",
+    "title": "Get LSP diagnostics",
+    "description": "Return diagnostics from Neovim's built-in diagnostic API.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "name": { "type": "string" },
+        "match": {
+          "type": "string",
+          "enum": ["exact", "suffix", "contains"]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["error", "warn", "info", "hint"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "total": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "lnum": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "col": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "end_lnum": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "end_col": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "severity": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "severity_name": { "type": "string" },
+              "message": { "type": "string" },
+              "source": { "type": "string" },
+              "code": {
+                "anyOf": [
+                  { "type": "string" },
+                  {
+                    "type": "number"
+                  }
+                ]
+              }
+            },
+            "required": ["bufnr", "lnum", "col", "severity", "severity_name", "message"],
+            "additionalProperties": false
+          }
+        },
+        "reason": { "type": "string" },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bufnr": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "name": { "type": "string" }
+            },
+            "required": ["bufnr", "name"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["total", "diagnostics"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "help_query",
+    "title": "Query Neovim help tags",
+    "description": "Search Neovim help tags and return context from the matching help file.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": { "type": "string", "minLength": 1 },
+        "context": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 },
+        "limit": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 }
+      },
+      "required": ["query"],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "query": { "type": "string" },
+        "total": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tag": { "type": "string" },
+              "file": { "type": "string" },
+              "path": { "type": "string" },
+              "excmd": { "type": "string" },
+              "tagfile": { "type": "string" },
+              "matchedBy": {
+                "type": "string",
+                "enum": ["exact", "prefix"]
+              },
+              "found": { "type": "boolean" },
+              "line": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "start": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "end": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              "context": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            },
+            "required": ["tag", "file", "path", "excmd", "tagfile", "matchedBy", "found", "line", "start", "end", "context"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["query", "total", "matches"],
+      "additionalProperties": false
+    }
+  }
+]

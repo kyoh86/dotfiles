@@ -33,15 +33,20 @@ type editor struct {
 }
 
 func (e *editor) request(method string, result any, args ...any) error {
+	return e.requestWithin(rpcTimeout, method, result, args...)
+}
+
+func (e *editor) requestWithin(limit time.Duration, method string, result any, args ...any) error {
 	// A stalled editor also stalls writes to its socket. Closing it wakes all
 	// pending requests and lets the editor register a fresh channel.
-	timeout := time.AfterFunc(rpcTimeout, func() { e.conn.Close() })
+	timeout := time.AfterFunc(limit, func() { e.conn.Close() })
 	defer timeout.Stop()
 	return e.rpc.Call(method, result, args...)
 }
 
 type proxy struct {
 	editors sync.Map // PID -> *editor
+	tools   map[string]toolDefinition
 }
 
 func (p *proxy) attach(conn net.Conn) {
@@ -228,14 +233,18 @@ func run(port int) error {
 	}
 	defer privateListener.Close()
 
-	p := new(proxy)
+	tools, err := loadTools()
+	if err != nil {
+		return err
+	}
+	p := &proxy{tools: tools}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, "status", "ok") })
 	mux.HandleFunc("GET /routes", p.routes)
 	mux.HandleFunc("POST /register", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusGone, "error", "Editors register over MessagePack-RPC")
 	})
-	mux.HandleFunc("POST /rpc", p.withEditor((*editor).denops))
+	mux.HandleFunc("POST /rpc", p.withEditor(p.callTool))
 	mux.HandleFunc("POST /dirty-bufs", p.withEditor((*editor).dirtyBufs))
 	mux.HandleFunc("POST /getreg", p.withEditor((*editor).getreg))
 	mux.HandleFunc("POST /setreg", p.withEditor((*editor).setreg))
@@ -266,9 +275,19 @@ func run(port int) error {
 }
 
 func main() {
-	port := flag.Int("port", 37125, "loopback HTTP port")
+	mcpMode := flag.Bool("mcp", false, "serve the Codex MCP endpoint")
+	port := flag.Int("port", 0, "loopback HTTP port (default 37125, MCP 37126)")
 	flag.Parse()
-	if err := run(*port); err != nil {
+	var err error
+	if *mcpMode {
+		err = runMCP(*port)
+	} else {
+		if *port == 0 {
+			*port = 37125
+		}
+		err = run(*port)
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }
