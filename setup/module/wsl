@@ -14,3 +14,10 @@ EOS
 }
 
 create_wsl_config
+
+disable_timesyncd() {
+  sudo systemctl disable --now systemd-timesyncd.service
+  sudo systemctl mask systemd-timesyncd.service
+}
+
+disable_timesyncd
