@@ -1,0 +1,197 @@
+"""Exercise :NvimProxyInstall and the default ports in two fresh tmux sessions."""
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import plistlib
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import URLError
+from urllib.request import build_opener, ProxyHandler, Request
+
+ROOT = Path(__file__).resolve().parents[2]
+HTTP = build_opener(ProxyHandler({}))
+
+
+def wait_for(check, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            result = check()
+            if result:
+                return result
+        except (URLError, ConnectionError):
+            pass
+        time.sleep(0.1)
+    raise AssertionError(f"timed out waiting for {check}")
+
+
+def run_test(tmp, stack):
+    for port in (37125, 37126):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", port))  # Never talk to an existing service.
+
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    home = tmp / "test home"
+    config = home / ".config"
+    zdot = tmp / "zsh"
+    zdot.mkdir()
+    (config / "nvim").mkdir(parents=True)
+    path = os.environ["PATH"]
+    denops = Path(os.environ.get("DENOPS_TEST_DENOPS_PATH", Path.home() / ".local/share/nvim/lazy/denops.vim"))
+    assert (denops / "plugin/denops.vim").is_file(), "set DENOPS_TEST_DENOPS_PATH to a denops.vim checkout"
+    env = dict(HOME=str(home), PATH=f"{bin_dir}:{path}", XDG_RUNTIME_DIR=str(tmp),
+               XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(home / "data"),
+               TMUX_TMPDIR=str(tmp), ZDOTDIR=str(zdot), TERM="xterm-256color",
+               SHELL=shutil.which("zsh"), DENO_DIR=os.environ.get("DENO_DIR", str(Path.home() / ".cache/deno")))
+    for key in ("GOCACHE", "GOMODCACHE"):
+        env[key] = subprocess.check_output(["go", "env", key], text=True).strip()
+
+    def run(args):
+        result = subprocess.run(args, env=env, cwd=ROOT / "nvim", capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, (args, result.stderr)
+        return result.stdout.strip()
+
+    def tmux(*args):
+        return run(["tmux", "-f", "/dev/null", *args])
+
+    def start(args):
+        proc = subprocess.Popen(args, env=env, cwd=ROOT / "nvim")
+        def stop():
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=5)
+        stack.callback(stop)
+        return proc
+
+    def api(port, route, body=None, headers=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = Request(f"http://127.0.0.1:{port}/{route}", data, headers or {})
+        with HTTP.open(req, timeout=5) as res:
+            return json.load(res), res.headers
+
+    # Capture manager calls in the disposable HOME. Launch the generated commands below.
+    manager = "launchctl" if sys.platform == "darwin" else "systemctl"
+    stub = bin_dir / manager
+    stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/manager-calls"\n[ "$1" != print ]\n')
+    stub.chmod(0o755)
+    run(["nvim", "--headless", "-i", "NONE", "-u", "NONE", "--cmd", f"set rtp^={ROOT}/nvim",
+         "-c", "runtime plugin/nvim-proxy.lua",
+         "-c", "lua local ok,err=pcall(vim.cmd.NvimProxyInstall); if not ok then io.stderr:write(tostring(err)); vim.cmd('cquit 1') end", "-c", "qa!"])
+    services = {}
+    for name in ("nvim-proxy", "nvim-mcp-proxy"):
+        if manager == "launchctl":
+            with (home / "Library/LaunchAgents" / f"dev.kyoh86.{name}.plist").open("rb") as f:
+                services[name] = plistlib.load(f)["ProgramArguments"]
+        else:
+            unit = (config / "systemd/user" / f"{name}.service").read_text()
+            services[name] = shlex.split(next(line.removeprefix("ExecStart=") for line in unit.splitlines()
+                                             if line.startswith("ExecStart=")))
+    assert Path(services["nvim-proxy"][0]).is_file()
+    calls = (home / "manager-calls").read_text()
+    assert ("bootstrap" if manager == "launchctl" else "restart nvim-proxy.service") in calls
+    assert ("nvim-mcp-proxy.plist" if manager == "launchctl" else "start nvim-mcp-proxy.service") in calls
+
+    (zdot / ".zshrc").write_text("\n".join("source " + shlex.quote(str(ROOT / "zsh/part" / f"{name}.zsh"))
+                                         for name in ("nvim", "nvim_proxy", "zsh_history", "zsh_notify_done", "util/git_status_unsaved")))
+    # Prebundle the unmodified Denops handlers. Its import-map loader fetches
+    # source URLs directly even when Deno has a populated dependency cache.
+    for name in ("mcp", "dirty-bufs", "nvim-proxy"):
+        target = config / "nvim/denops" / name / "main.ts"
+        target.parent.mkdir(parents=True)
+        run(["deno", "bundle", "--platform=deno", "-o", str(target), str(ROOT / "nvim/denops" / name / "main.ts")])
+    for folder in ("lua", "plugin"):
+        (config / "nvim" / folder).symlink_to(ROOT / "nvim" / folder)
+    (config / "nvim/init.lua").write_text(f"""
+vim.opt.runtimepath:prepend({json.dumps(str(denops))})
+vim.g.nvim_proxy_autostart = 0
+vim.g['denops#server#deno_args'] = {{ '-q', '--no-lock', '-A', '--unstable-kv' }}
+vim.env.GUISE_ADDRESS = 'guise-' .. vim.fn.getpid()
+vim.env.EDITOR = 'editor-' .. vim.fn.getpid()
+vim.env.VISUAL = vim.env.EDITOR
+vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
+""")
+    proxy = start(services["nvim-proxy"])
+    start(services["nvim-mcp-proxy"])
+    for port in (37125, 37126):
+        wait_for(lambda: api(port, "health")[0] == {"status": "ok"})
+    stack.callback(lambda: subprocess.run(["tmux", "kill-server"], env=env, capture_output=True))
+
+    sessions = {}
+    shells = {}
+    run(["git", "-C", str(tmp), "init", "--quiet"])
+    for name in ("first", "second"):
+        tmux("new-session", "-d", "-s", name, "-c", str(tmp))
+    for name in ("first", "second"):
+        pane = tmux("display", "-p", "-t", name, "#{pane_id}")
+        wait_for(lambda: tmux("display", "-p", "-t", pane, "#{pane_current_command}") == "nvim")
+        wait_for(lambda: "NVIM_SERVER_NAME=" in tmux("showenv", "-t", name))
+        address = tmux("showenv", "-t", name, "NVIM_SERVER_NAME").split("=", 1)[1]
+        pid = tmux("showenv", "-t", name, "NVIM_PID").split("=", 1)[1]
+        assert run(["nvim", "--server", address, "--remote-expr", "getpid()"]) == pid
+        assert tmux("showenv", "-t", name, "NVIM_PROXY_URL") == "NVIM_PROXY_URL=http://127.0.0.1:37125"
+        assert "NVIM_PROXY_GO_PORT=" not in tmux("showenv", "-t", name)
+        shell = tmux("split-window", "-dP", "-F", "#{pane_id}", "-t", pane, "-c", str(tmp))
+        shells[name] = shell
+        out = tmp / f"{name}.out"
+        cmd = f'nvim_proxy_import_env PROXY_SESSION_SAMPLE && print -r -- "$PROXY_SESSION_SAMPLE:$REACT_EDITOR" > {shlex.quote(str(out))}'
+        tmux("send-keys", "-t", shell, "-l", cmd)
+        tmux("send-keys", "-t", shell, "Enter")
+        wait_for(out.exists)
+        assert out.read_text().strip() == f"sample-{pid}:editor-{pid}"
+        sessions[name] = (pid, address)
+    assert sessions["first"][0] != sessions["second"][0]
+
+    # Denops handlers run in the selected editor, including after Go reconnects.
+    def all_routes():
+        records = api(37125, "routes")[0]
+        return {str(r["pid"]) for r in records if "/rpc" in r["routes"] and "/dirty-bufs" in r["routes"]} == {
+            pid for pid, _ in sessions.values()}
+    try:
+        wait_for(all_routes)
+    except AssertionError:
+        for name in sessions:
+            print(tmux("capture-pane", "-p", "-t", name), file=sys.stderr)
+        print(api(37125, "routes")[0], file=sys.stderr)
+        raise
+    proxy.terminate()
+    proxy.wait(timeout=5)
+    start(services["nvim-proxy"])
+    wait_for(all_routes)
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    def mcp(method, params, ident):
+        return api(37126, "mcp", {"jsonrpc": "2.0", "method": method, "params": params, "id": ident}, headers)
+
+    _, reply_headers = mcp("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                          "clientInfo": {"name": "session-test", "version": "1"}}, 1)
+    headers["Mcp-Session-Id"] = reply_headers["Mcp-Session-Id"]
+    for name, (pid, address) in sessions.items():
+        run(["nvim", "--server", address, "--remote-expr", f"execute('edit {name}.txt | call setline(1, \"changed\")')"])
+        status, _ = api(37125, "dirty-bufs", {"mode": "status", "dir": str(tmp)}, {"X-Nvim-Pid": pid})
+        assert status["files"] == [f"{name}.txt"], status
+        shell = shells[name]
+        tmux("send-keys", "-t", shell, "git status --short -uno", "Enter")
+        wait_for(lambda: "Unsaved buffers (cwd): 1" in tmux("capture-pane", "-p", "-t", shell))
+        assert f"{name}.txt" in tmux("capture-pane", "-p", "-t", shell)
+        reply, _ = mcp("tools/call", {"name": "nvim_current_buffer", "arguments": {"tmux_session": name}}, 2)
+        buf = reply["result"]["structuredContent"]
+        assert Path(buf["name"]).name == f"{name}.txt", buf
+
+    run(["nvim", "--server", sessions["first"][1], "--remote-send", "<Cmd>qa!<CR>"])
+    wait_for(lambda: "NVIM_PID=" not in tmux("showenv", "-t", "first"))
+    assert "NVIM_SERVER_NAME=" not in tmux("showenv", "-t", "first")
+    remaining = sessions["second"][0]
+    wait_for(lambda: [str(r["pid"]) for r in api(37125, "routes")[0]] == [remaining])
+    assert tmux("showenv", "-t", "second", "NVIM_PID") == f"NVIM_PID={remaining}"
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp, ExitStack() as stack:
+        run_test(Path(tmp), stack)
+    print("PASS: install, automatic session startup, zsh, Git and MCP routing on default ports")

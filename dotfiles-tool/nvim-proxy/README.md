@@ -1,19 +1,24 @@
-# Go 版 nvim-proxy の試用
+# nvim-proxy
 
-tmux のペイン操作と、zsh からの Neovim 連携をセッション単位で Go 版に切り替えられる。
+Neovim で一度 `:NvimProxyInstall` を実行する。Go、Deno と Linux の systemd ユーザーサービスまたは macOS の launchd を使う。コマンドは Go バイナリを Neovim のデータディレクトリにビルドし、`nvim-proxy`（`127.0.0.1:37125`）と Codex 用の `nvim-mcp-proxy`（`127.0.0.1:37126/mcp`）を登録して起動する。旧版を使っていた場合は、更新した設定で Neovim を起動してから同じコマンドを実行する。ほかの起動済み Neovim も設定の更新後に起動し直す。
 
-1. dotfiles の `dotfiles-tool/` で `go run ./nvim-proxy -port 37127` を起動する。
-2. 試したい tmux セッションで `tmux set-environment NVIM_PROXY_GO_PORT 37127` を実行する。
-3. そのセッションで新しいペインを開いて Neovim を起動し、`"ayy` で1行をレジスタ `a` にコピーする。
-4. 同じセッションのシェルで `tmux-paste-from-nvim-register a` を実行する。通常の `prefix p` は無名レジスタを貼り付ける。既に起動している tmux には更新した `tmux/clip.conf` を `tmux source-file` で読み込む。
-5. 逆方向を試すには tmux のコピーモードで範囲を選択し、`prefix :` のコマンド欄で `send-keys -X copy-pipe-and-cancel 'tmux-copy-to-nvim-register a'` を実行する。Neovim の `"ap` で選択した文字列を貼り付けられる。
-6. シェルのペインで `Ctrl-q` に続けてバッククォートを押すと、そのペインのスクロールバックが同じセッションの Neovim の新しいタブに開く。色付き出力を表示でき、上下キーでコマンド行を移動できる。
-7. tmux のコピーモードでファイル名を選択し、`prefix :` のコマンド欄で `send-keys -X copy-pipe-and-cancel 'TMUX_PANE=#{pane_id} tmux-open-in-nvim file right'` を実行する。選択元のペインを基準に相対パスを解決し、Neovim の右分割で開く。`file tab` は新しいタブ、`extra` は既存の外部オープナーを使う。
-8. `dotfiles-tool/` で `make dest/tmux-smart-focus` を実行し、起動中の tmux に `tmux/pane.conf` を読み込む。シェルから `Ctrl-w` に続けて `h`・`j`・`k`・`l` で Neovim のペインに入ると、入ってきた側のウィンドウが選ばれる。
-9. 同じセッションで新しい zsh のペインを開く。vim-guise が設定した `GUISE_ADDRESS`・`EDITOR`・`VISUAL` が一緒に取り込まれ、`REACT_EDITOR` にも `EDITOR` が入る。任意の変数を試すには Neovim で `:let $PROXY_SAMPLE = 'hello'` を実行し、zsh で `nvim_proxy_import_env PROXY_SAMPLE && print -r -- "$PROXY_SAMPLE"` を実行する。
-10. Neovim で `:autocmd User Kyoh86TermNotifReceived:* echom expand('<amatch>')` を実行し、同じ zsh で `false` を実行する。Neovim の `:messages` に `Kyoh86TermNotifReceived:precmd:1::ZmFsc2U` が届く。
+いつもどおり tmux セッションを開くと、最初の zsh が Neovim を起動する。Neovim は自分の PID・サーバー名・プロキシ URL をそのセッションに設定する。続いて開くシェルや tmux の操作は同じセッションの Neovim を使う。別の作業は別の tmux セッションを開く。普段の操作にポートの指定は不要。
 
-従来の `NVIM_PROXY_GETREG_PORT` だけを設定したセッションではレジスタの読み取りだけが Go を使う。ほかのプロキシ呼び出しは `NVIM_PROXY_URL` を使い、フォーカス移動は従来どおり `NVIM_SERVER_NAME` への直接接続を優先する。両方を設定すると `NVIM_PROXY_GO_PORT` が優先される。試用を終えるには各セッションで `tmux set-environment -u NVIM_PROXY_GO_PORT` を実行する。旧設定も使っていた場合は同様に解除してから Go プロセスを終了する。
+移行中の Git の未保存バッファ検出と Codex のツール処理には Denops を使う。Go プロキシが対象の Neovim に両ハンドラの待受ポートを問い合わせるので、プロキシが再起動してもエディタとの再接続で復帰する。
+
+## 動作確認
+
+Neovim で `"ayy` を実行し、1行をレジスタ `a` にコピーする。
+
+1. 同じセッションのシェルで `tmux-paste-from-nvim-register a` を実行する。通常の `prefix p` は無名レジスタを貼り付ける。既に起動している tmux には更新した `tmux/clip.conf` を `tmux source-file` で読み込む。
+2. 逆方向を試すには tmux のコピーモードで範囲を選択し、`prefix :` のコマンド欄で `send-keys -X copy-pipe-and-cancel 'tmux-copy-to-nvim-register a'` を実行する。Neovim の `"ap` で選択した文字列を貼り付けられる。
+3. シェルのペインで `Ctrl-q` に続けてバッククォートを押すと、そのペインのスクロールバックが同じセッションの Neovim の新しいタブに開く。色付き出力を表示でき、上下キーでコマンド行を移動できる。
+4. tmux のコピーモードでファイル名を選択し、`prefix :` のコマンド欄で `send-keys -X copy-pipe-and-cancel 'TMUX_PANE=#{pane_id} tmux-open-in-nvim file right'` を実行する。選択元のペインを基準に相対パスを解決し、Neovim の右分割で開く。`file tab` は新しいタブ、`extra` は既存の外部オープナーを使う。
+5. `dotfiles-tool/` で `make dest/tmux-smart-focus` を実行し、起動中の tmux に `tmux/pane.conf` を読み込む。シェルから `Ctrl-w` に続けて `h`・`j`・`k`・`l` で Neovim のペインに入ると、入ってきた側のウィンドウが選ばれる。
+6. 同じセッションで新しい zsh のペインを開く。vim-guise が設定した `GUISE_ADDRESS`・`EDITOR`・`VISUAL` が一緒に取り込まれ、`REACT_EDITOR` にも `EDITOR` が入る。任意の変数を試すには Neovim で `:let $PROXY_SAMPLE = 'hello'` を実行し、zsh で `nvim_proxy_import_env PROXY_SAMPLE && print -r -- "$PROXY_SAMPLE"` を実行する。
+7. Neovim で `:autocmd User Kyoh86TermNotifReceived:* echom expand('<amatch>')` を実行し、同じ zsh で `false` を実行する。Neovim の `:messages` に `Kyoh86TermNotifReceived:precmd:1::ZmFsc2U` が届く。
+
+並行開発でポートを分けるときは、`dotfiles-tool/` で `go run ./nvim-proxy -port 37127` を起動し、試験専用のセッションを `tmux new-session -e NVIM_PROXY_GO_PORT=37127` で開く。従来の `NVIM_PROXY_GETREG_PORT` も引き続きレジスタ読み取りの試験に使える。
 
 ## 接続と終了
 
@@ -27,3 +32,5 @@ tmux のペイン操作と、zsh からの Neovim 連携をセッション単位
 - 終了・切断で登録を破棄する。RPC が1.5秒で完了しない場合は接続を閉じて 502 を返す。Lua は2秒ごとにチャネルの状態を確認し、Go の再起動後も接続し直す。
 
 回帰テストは dotfiles のルートで `python3 nvim/tests/nvim_proxy_tmux_test.py` を実行する。Go、Neovim、tmux、zsh、jq、curl を使う。
+
+固定ポートと通常の起動順序の回帰テストは `python3 nvim/tests/nvim_proxy_session_test.py` で実行する。サービス定義は一時ディレクトリに生成し、その定義のコマンドを起動する。Deno と denops.vim（`DENOPS_TEST_DENOPS_PATH` または lazy.nvim の既定配置）が必要。Linux で実サービスがポートを使用中なら、依存取得後に `unshare -Urn sh -c 'ip link set lo up && exec python3 nvim/tests/nvim_proxy_session_test.py'` でネットワークを隔離して実行できる。

@@ -1,4 +1,8 @@
-# nvim-proxy
+# 旧 Deno 版 nvim-proxy
+
+現在の導入・起動手順は
+[Go 版 nvim-proxy](../../../dotfiles-tool/nvim-proxy/README.md)
+を参照。以下は切り替え前の共有サービスの仕様。
 
 Neovim と外部クライアントの橋渡し用 HTTP プロキシ。各 Neovim
 インスタンスは自分の内部エンドポイントを登録し、外部は固定ポートの
