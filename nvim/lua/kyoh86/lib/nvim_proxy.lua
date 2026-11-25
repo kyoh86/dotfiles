@@ -35,7 +35,6 @@ function M.connect(port)
     pattern = "DenopsClosed",
     callback = function()
       vim.g.nvim_proxy_rpc_port = nil
-      vim.g.nvim_proxy_dirty_bufs_port = nil
     end,
   })
   connect()

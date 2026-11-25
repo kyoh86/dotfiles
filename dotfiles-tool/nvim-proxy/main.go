@@ -25,8 +25,11 @@ import (
 const rpcTimeout = 1500 * time.Millisecond // the tmux client waits up to 2s
 
 type editor struct {
-	conn net.Conn
-	rpc  *rpc.Endpoint
+	conn         net.Conn
+	rpc          *rpc.Endpoint
+	channelID    int
+	disconnected chan struct{}
+	choices      sync.Map // confirmation ID -> chan bool
 }
 
 func (e *editor) request(method string, result any, args ...any) error {
@@ -47,12 +50,26 @@ func (p *proxy) attach(conn net.Conn) {
 	if err != nil {
 		return
 	}
-	disconnected := make(chan struct{})
+	e := &editor{conn: conn, rpc: endpoint, disconnected: make(chan struct{})}
+	if err := endpoint.Register("dirty_bufs_choice", func(id string, allow bool) {
+		if ch, ok := e.choices.LoadAndDelete(id); ok {
+			ch.(chan bool) <- allow
+		}
+	}); err != nil {
+		return
+	}
 	go func() {
 		endpoint.Serve()
-		close(disconnected)
+		close(e.disconnected)
 	}()
-	e := &editor{conn, endpoint}
+	var info struct {
+		ID       int `msgpack:",array"`
+		Metadata any `msgpack:"-"`
+	}
+	if err := e.request("nvim_get_api_info", &info); err != nil {
+		return
+	}
+	e.channelID = info.ID
 	var pid int
 	if err := e.request("nvim_call_function", &pid, "getpid", []string{}); err != nil || pid <= 0 {
 		return
@@ -60,7 +77,7 @@ func (p *proxy) attach(conn net.Conn) {
 	if old, ok := p.editors.Swap(pid, e); ok {
 		old.(*editor).conn.Close()
 	}
-	<-disconnected
+	<-e.disconnected
 	p.editors.CompareAndDelete(pid, e)
 }
 
@@ -219,7 +236,7 @@ func run(port int) error {
 		reply(w, http.StatusGone, "error", "Editors register over MessagePack-RPC")
 	})
 	mux.HandleFunc("POST /rpc", p.withEditor((*editor).denops))
-	mux.HandleFunc("POST /dirty-bufs", p.withEditor((*editor).denops))
+	mux.HandleFunc("POST /dirty-bufs", p.withEditor((*editor).dirtyBufs))
 	mux.HandleFunc("POST /getreg", p.withEditor((*editor).getreg))
 	mux.HandleFunc("POST /setreg", p.withEditor((*editor).setreg))
 	mux.HandleFunc("POST /scratch", p.withEditor((*editor).scratch))

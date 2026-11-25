@@ -10,36 +10,30 @@ import (
 	"time"
 )
 
-// These two handlers still run inside Denops. Read their ports from the
-// target editor so a proxy restart needs no on-disk registry or HTTP callback.
-func (e *editor) denopsPorts() (ports [2]int, err error) {
-	err = e.request("nvim_eval", &ports, "[get(g:, 'nvim_proxy_rpc_port', 0), get(g:, 'nvim_proxy_dirty_bufs_port', 0)]")
-	return
-}
-
-func denopsURL(port int, path string) string {
-	if port < 1 || port > 65535 {
-		return ""
+// The MCP handler still runs in Denops. Its editor publishes the current port.
+func (e *editor) denopsURL() (string, error) {
+	var port int
+	if err := e.request("nvim_eval", &port, "get(g:, 'nvim_proxy_rpc_port', 0)"); err != nil {
+		return "", err
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d%s", port, path)
+	if port < 1 || port > 65535 {
+		return "", nil
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d/rpc", port), nil
 }
 
 func (e *editor) denops(w http.ResponseWriter, r *http.Request) {
-	ports, err := e.denopsPorts()
+	url, err := e.denopsURL()
 	if err != nil {
 		reply(w, 502, "error", "Neovim unavailable")
 		return
-	}
-	url := denopsURL(ports[0], "/rpc")
-	if r.URL.Path == "/dirty-bufs" {
-		url = denopsURL(ports[1], "/")
 	}
 	if url == "" {
 		reply(w, 404, "error", "Denops handler unavailable")
 		return
 	}
 
-	// A pre-commit confirmation or an MCP operation can outlive an editor RPC.
+	// An MCP operation can outlive an editor RPC.
 	const timeout = time.Minute
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
@@ -69,16 +63,13 @@ func (p *proxy) routes(w http.ResponseWriter, _ *http.Request) {
 	records := make([]record, 0)
 	p.editors.Range(func(key, value any) bool {
 		routes := make(map[string]string)
-		for _, path := range []string{"/getreg", "/setreg", "/open", "/scratch", "/env", "/notify", "/focus-edge"} {
+		for _, path := range []string{"/getreg", "/setreg", "/open", "/scratch", "/env", "/notify", "/focus-edge", "/dirty-bufs"} {
 			routes[path] = "MessagePack-RPC"
 		}
-		ports, err := value.(*editor).denopsPorts()
+		url, err := value.(*editor).denopsURL()
 		if err == nil {
-			if url := denopsURL(ports[0], "/rpc"); url != "" {
+			if url != "" {
 				routes["/rpc"] = url
-			}
-			if url := denopsURL(ports[1], "/"); url != "" {
-				routes["/dirty-bufs"] = url
 			}
 			records = append(records, record{PID: key.(int), Routes: routes})
 		}

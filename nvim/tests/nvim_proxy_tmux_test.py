@@ -316,6 +316,27 @@ autocmd User Kyoh86TermNotifReceived:* call add(g:proxy_test_events, expand('<am
         tmux("set-env", "-t", "second", "NVIM_PID", editors["second"])
         tmux("select-pane", "-t", source)
 
+    def verify_dirty_status():
+        # Both editors here run with -u NONE and only the Lua proxy plugin.
+        directory = tmp / "my repo"
+        sibling = tmp / "my repo-other"
+        directory.mkdir()
+        sibling.mkdir()
+        files = [directory / "one", sibling / "outside", directory / "two"]
+        commands = ["set hidden"]
+        for file in files:
+            commands += [f"execute 'edit ' .. fnameescape({json.dumps(str(file))})", "call setline(1, 'unsaved')"]
+        commands += ["enew", "setlocal buftype=nofile", "call setline(1, 'scratch')"]
+        nvim_eval("first", f"execute({json.dumps(commands)})")
+        query = {"dir": str(directory) + "/", "mode": "status"}
+        assert request(editors["first"], "dirty-bufs", query) == (200, {"files": ["one", "two"], "total": 2, "truncated": False})
+        assert request(editors["first"], "dirty-bufs", {**query, "limit": 1}) == (200, {"files": ["one"], "total": 2, "truncated": True})
+        empty = request(editors["first"], "dirty-bufs", {**query, "limit": 0})
+        assert empty == (200, {"files": [], "total": 2, "truncated": True}), empty
+        empty = request(editors["second"], "dirty-bufs", query)
+        assert empty == (200, {"files": [], "total": 0, "truncated": False}), empty
+        assert request(editors["first"], "dirty-bufs", {"mode": "status"})[0] == 400
+
     proxy = start_proxy()  # Editors started before the proxy must also connect.
     for session in editors:
         verify_paste(session)
@@ -373,6 +394,7 @@ autocmd User Kyoh86TermNotifReceived:* call add(g:proxy_test_events, expand('<am
     for session in editors:
         verify_paste(session)
     verify_zsh()
+    verify_dirty_status()
 
     subprocess.run(["nvim", "--server", tmp / "first.sock", "--remote-send", "<Cmd>qa!<CR>"],
                    env=env, check=True)

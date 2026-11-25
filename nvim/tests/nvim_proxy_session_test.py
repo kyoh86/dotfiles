@@ -102,7 +102,7 @@ def run_test(tmp, stack):
                                          for name in ("nvim", "nvim_proxy", "zsh_history", "zsh_notify_done", "util/git_status_unsaved")))
     # Prebundle the unmodified Denops handlers. Its import-map loader fetches
     # source URLs directly even when Deno has a populated dependency cache.
-    for name in ("mcp", "dirty-bufs", "nvim-proxy"):
+    for name in ("mcp", "nvim-proxy"):
         target = config / "nvim/denops" / name / "main.ts"
         target.parent.mkdir(parents=True)
         run(["deno", "bundle", "--platform=deno", "-o", str(target), str(ROOT / "nvim/denops" / name / "main.ts")])
@@ -126,6 +126,9 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
     sessions = {}
     shells = {}
     run(["git", "-C", str(tmp), "init", "--quiet"])
+    run(["git", "-C", str(tmp), "config", "core.hooksPath", str(ROOT / "git/hooks")])
+    run(["git", "-C", str(tmp), "config", "user.name", "Proxy test"])
+    run(["git", "-C", str(tmp), "config", "user.email", "proxy@example.invalid"])
     for name in ("first", "second"):
         tmux("new-session", "-d", "-s", name, "-c", str(tmp))
     for name in ("first", "second"):
@@ -151,7 +154,7 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
     # Denops handlers run in the selected editor, including after Go reconnects.
     def all_routes():
         records = api(37125, "routes")[0]
-        return {str(r["pid"]) for r in records if "/rpc" in r["routes"] and "/dirty-bufs" in r["routes"]} == {
+        return {str(r["pid"]) for r in records if "/rpc" in r["routes"] and r["routes"].get("/dirty-bufs") == "MessagePack-RPC"} == {
             pid for pid, _ in sessions.values()}
     try:
         wait_for(all_routes)
@@ -182,6 +185,42 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
         reply, _ = mcp("tools/call", {"name": "nvim_current_buffer", "arguments": {"tmux_session": name}}, 2)
         buf = reply["result"]["structuredContent"]
         assert Path(buf["name"]).name == f"{name}.txt", buf
+
+    # Exercise Git's actual hook (its stdin is /dev/null even in tmux).
+    pid, address = sessions["first"]
+    run(["nvim", "--server", address, "--remote-expr", "denops#server#stop()"])
+    wait_for(lambda: run(["nvim", "--server", address, "--remote-expr", "denops#server#status()"]) == "stopped")
+    editor = tmux("display", "-p", "-t", "first:.0", "#{pane_id}")
+    other = tmux("display", "-p", "-t", "second:.0", "#{pane_id}")
+    def commit(attempt, key=None, clean=False):
+        result = tmp / f"commit-{attempt}.result"
+        cmd = f"git commit --allow-empty -m {attempt}; print $? > {shlex.quote(str(result))}"
+        tmux("send-keys", "-t", shells["first"], "-l", cmd)
+        tmux("send-keys", "-t", shells["first"], "Enter")
+        if not clean:
+            prompt = "Commit anyway?"
+            wait_for(lambda: prompt in tmux("capture-pane", "-p", "-t", editor))
+            assert "first.txt" in tmux("capture-pane", "-p", "-t", editor)
+            assert prompt not in tmux("capture-pane", "-p", "-t", other)
+            if key:
+                if key == "y":
+                    time.sleep(1.6)  # A human choice can outlast the ordinary RPC deadline.
+                    status, _ = api(37125, "dirty-bufs", {"mode": "status", "dir": str(tmp)}, {"X-Nvim-Pid": pid})
+                    assert status["files"] == ["first.txt"], status
+                tmux("send-keys", "-t", editor, key)
+        wait_for(result.exists)
+        wait_for(lambda: "Commit anyway?" not in tmux("capture-pane", "-p", "-t", editor))
+        return result.read_text().strip()
+
+    tmux("send-keys", "-t", editor, "i")
+    wait_for(lambda: run(["nvim", "--server", address, "--remote-expr", "mode()"]) == "i")
+    assert commit("decline", "n") != "0"
+    assert commit("expire") != "0"
+    assert "unsaved buffers were not approved" in tmux("capture-pane", "-p", "-t", shells["first"])
+    assert commit("accept", "y") == "0"
+    run(["nvim", "--server", sessions["first"][1], "--remote-expr", "execute('write')"])
+    assert commit("clean", clean=True) == "0"
+    assert run(["git", "-C", str(tmp), "log", "--format=%s"]) == "clean\naccept"
 
     run(["nvim", "--server", sessions["first"][1], "--remote-send", "<Cmd>qa!<CR>"])
     wait_for(lambda: "NVIM_PID=" not in tmux("showenv", "-t", "first"))

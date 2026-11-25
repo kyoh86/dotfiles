@@ -4,7 +4,7 @@ autoload -Uz add-zsh-hook
 autoload -Uz colors
 colors
 
-function _denops_precommit_status_print {
+function _git_status_unsaved_print {
   if [ -z "$NVIM_PROXY_URL" ] || [ -z "$NVIM_PID" ]; then
     return
   fi
@@ -30,11 +30,11 @@ function _denops_precommit_status_print {
   fi
 }
 
-function _denops_precommit_preexec {
+function _git_status_unsaved_preexec {
   local cmd="$1"
   if [[ "$cmd" == git\ status* ]] || [[ "$cmd" == git\ -C\ *\ status* ]]; then
-    _denops_precommit_status_print
+    _git_status_unsaved_print
   fi
 }
 
-add-zsh-hook preexec _denops_precommit_preexec
+add-zsh-hook preexec _git_status_unsaved_preexec

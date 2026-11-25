@@ -1,6 +1,0 @@
-{
-  "imports": {
-    "@denops/std": "jsr:@denops/std@^8.2.0",
-    "zod": "npm:zod@^4.3.5"
-  }
-}

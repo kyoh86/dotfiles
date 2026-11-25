@@ -4,7 +4,7 @@ Neovim で一度 `:NvimProxyInstall` を実行する。Go、Deno と Linux の s
 
 いつもどおり tmux セッションを開くと、最初の zsh が Neovim を起動する。Neovim は自分の PID・サーバー名・プロキシ URL をそのセッションに設定する。続いて開くシェルや tmux の操作は同じセッションの Neovim を使う。別の作業は別の tmux セッションを開く。普段の操作にポートの指定は不要。
 
-移行中の Git の未保存バッファ検出と Codex のツール処理には Denops を使う。Go プロキシが対象の Neovim に両ハンドラの待受ポートを問い合わせるので、プロキシが再起動してもエディタとの再接続で復帰する。
+Git の未保存バッファ検出には Neovim の Lua を使う。移行中の Codex のツール処理には Denops を使い、Go プロキシが対象の Neovim にハンドラの待受ポートを問い合わせる。
 
 ## 動作確認
 
@@ -28,6 +28,7 @@ Neovim で `"ayy` を実行し、1行をレジスタ `a` にコピーする。
 - `POST /notify` は `{"event":"..."}` を受け取って対象の Neovim の `User` イベントを発火する。zsh はコマンドの終了コードと履歴のコマンド文字列（パディングなしの Base64url）を送る。
 - Go は接続した Neovim の `getpid()` で PID を確認し、同じ接続で `getreg()` と `setreg()` を呼ぶ。`POST /setreg` は `{"register":"a","value":"..."}` を受け取り、改行を含む文字列を文字単位のレジスタとして書き込む。JSON 本文の上限は 64 MiB。
 - `POST /scratch` は文字列の `text` と任意の `kind`・`format`・`pane`・`cwd`・`title` を受け取る。JSON 本文の上限は 64 MiB。表示とフォーカス移動は Neovim の既存の Lua モジュールが行う。
+- `POST /dirty-bufs` は絶対パスの `dir` を受け取る。`git status` は `mode: "status"` で対象ディレクトリ配下の未保存ファイルを取得する。端末からの `git commit` は、未保存ファイルがあると同じセッションの Neovim に一覧を表示する。5秒以内に `y` で続行、`n`・Esc・無応答でコミットを中止する。
 - RPC の応答は MessagePack-RPC のリクエスト ID で対応付ける。
 - 終了・切断で登録を破棄する。RPC が1.5秒で完了しない場合は接続を閉じて 502 を返す。Lua は2秒ごとにチャネルの状態を確認し、Go の再起動後も接続し直す。
 

@@ -68,7 +68,7 @@ Neovim uses a modular Lua architecture:
 
 ### Denops Workspace
 
-`nvim/deno.jsonc` lists the remaining workspace members under `nvim/denops/`: `dirty-bufs`, `mcp`, `nvim-mcp-proxy`, and `nvim-proxy`.
+`nvim/deno.jsonc` lists the remaining workspace members under `nvim/denops/`: `mcp`, `nvim-mcp-proxy`, and `nvim-proxy`.
 
 ### Mise Configuration
 
