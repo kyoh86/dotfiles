@@ -49,7 +49,7 @@ Neovim で `"ayy` を実行し、1行をレジスタ `a` にコピーする。
 - Go は登録した接続で `getreg()` と `setreg()` を呼ぶ。`POST /setreg` は `{"register":"a","value":"..."}` を受け取り、改行を含む文字列を文字単位のレジスタとして書き込む。JSON 本文の上限は 64 MiB。
 - `POST /scratch` は文字列の `text` と任意の `kind`・`format`・`pane`・`cwd`・`title` を受け取る。JSON 本文の上限は 64 MiB。表示とフォーカス移動は Neovim の既存の Lua モジュールが行う。
 - `POST /dirty-bufs` は絶対パスの `dir` を受け取る。`git status` は `mode: "status"` で対象ディレクトリ配下の未保存ファイルを取得する。端末からの `git commit` は、未保存ファイルがあると同じセッションの Neovim に一覧を表示する。5秒以内に `y` で続行、`n`・Esc・無応答でコミットを中止する。
-- `$EDITOR` の編集終了を待つ処理は vim-guise が担当する。DocBase・Inkdrop の API 呼び出しと認証情報のキャッシュは各 Neovim の担当範囲にある。
+- `$EDITOR` の編集終了を待つ処理は vim-guise が担当する。tmux の別ペインから `git commit` を実行すると、Neovim の最後のウインドウが空でも、コミットメッセージを `:wq` で閉じて元のウインドウに戻れる。この時点で Git がコミットを続行する。DocBase・Inkdrop の API 呼び出しと認証情報のキャッシュは各 Neovim の担当範囲にある。
 
 ### 要求と通知
 
@@ -78,6 +78,8 @@ HTTP は下記の結合テストで既存クライアントと両サービスを
 `dotfiles-tool/` で `go test -race ./nvim-proxy` を実行すると、実際の Neovim で同一 PID の接続の交代と同一チャネルの Lua → Go → Lua の要求・応答を検証できる。入れ子の試験に使うメソッドはテスト内だけで登録する。
 
 回帰テストは dotfiles のルートで `python3 nvim/tests/nvim_proxy_tmux_test.py` を実行する。Go、Neovim、tmux、zsh、jq、curl を使う。
+
+tmux の別ペインで実行した Git が `:wq` でコミットを完了することは `python3 nvim/tests/guise_commit_test.py` で検証する。vim-guise を lazy.nvim の既定ディレクトリ以外に置いた場合は `NVIM_GUISE_PATH` にそのパスを指定する。
 
 固定ポートと通常の起動順序の回帰テストは `python3 nvim/tests/nvim_proxy_session_test.py` で実行する。一時ディレクトリに生成した2つの Go サービスと、Denops を含まない Neovim を起動する。MCP の初期化・12ツール・セッション終了と Git フックの動作を確認する。Linux で実サービスがポートを使用中なら、依存取得後に `unshare -Urn sh -c 'ip link set lo up && exec python3 nvim/tests/nvim_proxy_session_test.py'` でネットワークを隔離して実行できる。
 
