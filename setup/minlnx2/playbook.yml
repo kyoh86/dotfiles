@@ -1,0 +1,38 @@
+- name: Mount the SSD for services on minlnx2
+  hosts: minlnx2
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Install the NTFS driver
+      ansible.builtin.apt:
+        name: ntfs-3g
+        state: present
+
+    - name: Look up the user that deploys services
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ service_disk_owner }}"
+
+    - name: Check the UUID if the mount point is occupied
+      ansible.builtin.command:
+        argv: [findmnt, --raw, --noheadings, --output, UUID, --mountpoint, "{{ service_disk_mountpoint }}"]
+      register: mounted_disk
+      check_mode: false
+      changed_when: false
+      failed_when: mounted_disk.rc not in [0, 1] or (mounted_disk.rc == 0 and mounted_disk.stdout != service_disk_uuid)
+
+    - name: Mount the service SSD by UUID and record it in fstab
+      vars:
+        owner_entry: "{{ ansible_facts.getent_passwd[service_disk_owner] }}"
+      ansible.posix.mount:
+        path: "{{ service_disk_mountpoint }}"
+        src: "UUID={{ service_disk_uuid }}"
+        fstype: ntfs-3g
+        opts: "nofail,x-systemd.device-timeout=10s,nosuid,nodev,exec,uid={{ owner_entry[1] }},gid={{ owner_entry[2] }},umask=0077"
+        state: mounted
+      notify: Reload systemd
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
