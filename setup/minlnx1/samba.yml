@@ -1,0 +1,22 @@
+- name: Install Samba
+  ansible.builtin.apt:
+    name: samba
+    state: present
+    policy_rc_d: "{{ omit if ansible_check_mode else 101 }}"
+  register: samba_package
+
+- name: Install the validated Samba configuration
+  ansible.builtin.template:
+    src: smb.conf.j2
+    dest: /etc/samba/smb.conf
+    mode: '0644'
+    validate: /usr/bin/testparm -s %s
+  notify: Reload Samba
+
+- name: Enable the SMB file server
+  ansible.builtin.systemd_service:
+    name: smbd
+    enabled: true
+    state: started
+  # A first check-mode run does not install the service unit.
+  when: not (ansible_check_mode and samba_package.changed)

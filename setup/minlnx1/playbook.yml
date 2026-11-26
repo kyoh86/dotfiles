@@ -1,0 +1,88 @@
+- name: Configure the media library on minlnx1
+  hosts: minlnx1
+  become: true
+  gather_facts: false
+  vars:
+    media_disks:
+      - path: /srv/media
+        uuid: "{{ media_source_uuid }}"
+        permissions: "uid={{ ansible_facts.getent_passwd[media_owner][1] }},gid={{ ansible_facts.getent_passwd[media_owner][2] }},dmask=0022,fmask=0133"
+      - path: /srv/backup
+        uuid: "{{ media_backup_uuid }}"
+        permissions: uid=0,gid=0,dmask=0077,fmask=0177
+
+  tasks:
+    - name: Require separate source and backup disks
+      ansible.builtin.assert:
+        that:
+          - media_source_uuid | lower != media_backup_uuid | lower
+
+    - name: Install the NTFS driver and rsync
+      ansible.builtin.apt:
+        name: [ntfs-3g, rsync]
+        state: present
+
+    - name: Look up the owner of the media library
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ media_owner }}"
+
+    - name: Check the UUID at any occupied mount point
+      ansible.builtin.command:
+        argv: [findmnt, --raw, --noheadings, --output, UUID, --mountpoint, "{{ item.path }}"]
+      loop: "{{ media_disks }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: mounted_disk
+      check_mode: false
+      changed_when: false
+      failed_when: mounted_disk.rc not in [0, 1] or (mounted_disk.rc == 0 and mounted_disk.stdout != item.uuid)
+
+    - name: Mount the media disks by UUID and record them in fstab
+      ansible.posix.mount:
+        path: "{{ item.path }}"
+        src: "UUID={{ item.uuid }}"
+        fstype: ntfs-3g
+        opts: "nofail,x-systemd.device-timeout=10s,nosuid,nodev,{{ item.permissions }}"
+        state: mounted
+      loop: "{{ media_disks }}"
+      loop_control:
+        label: "{{ item.path }}"
+      notify: Reload systemd
+
+    - name: Install the backup service and timer
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        mode: '0644'
+      loop:
+        - media-backup.service
+        - media-backup.timer
+      register: backup_units
+      notify: Reload systemd
+
+    - name: Load the units before configuring the timer
+      ansible.builtin.meta: flush_handlers
+
+    - name: Set the backup schedule to the configured state
+      ansible.builtin.systemd_service:
+        name: media-backup.timer
+        enabled: "{{ media_backup_enabled | bool }}"
+        state: "{{ 'started' if media_backup_enabled | bool else 'stopped' }}"
+      # In check mode systemd can only see the previously installed unit files.
+      when: not (ansible_check_mode and backup_units.changed)
+
+    - name: Configure the SMB share for VLC
+      ansible.builtin.import_tasks: samba.yml
+      tags: [samba]
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Reload Samba
+      ansible.builtin.systemd_service:
+        name: smbd
+        state: reloaded
+      when: not ansible_check_mode

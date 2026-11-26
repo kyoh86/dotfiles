@@ -1,0 +1,14 @@
+[global]
+    server role = standalone server
+    smb ports = 445
+    hosts allow = 127.0.0.1 ::1 {{ media_lan_cidr }}
+    load printers = no
+    disable spoolss = yes
+
+[media]
+    path = /srv/media
+    read only = yes
+    guest ok = no
+    valid users = {{ media_owner }}
+    preexec = /usr/bin/findmnt --mountpoint /srv/media --source UUID={{ media_source_uuid }}
+    preexec close = yes

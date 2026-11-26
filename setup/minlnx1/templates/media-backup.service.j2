@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy the media library to the backup SSD
+RequiresMountsFor=/srv/media /srv/backup
+BindsTo=srv-media.mount srv-backup.mount
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/backup
+ExecStartPre=/usr/bin/findmnt --mountpoint /srv/media --source UUID={{ media_source_uuid }}
+ExecStartPre=/usr/bin/findmnt --mountpoint /srv/backup --source UUID={{ media_backup_uuid }}
+ExecStart=/usr/bin/rsync --recursive --itemize-changes --size-only {{ '' if media_backup_enabled | bool else '--dry-run ' }}/srv/media/ ./

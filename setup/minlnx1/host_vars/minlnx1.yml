@@ -1,0 +1,6 @@
+media_owner: kyoh86
+media_lan_cidr: 192.168.0.0/24
+media_source_uuid: '00BC9A1EBC9A0DF2'
+media_backup_uuid: 'E4BAFEDBBAFEA8E6'
+media_backup_calendar: '*-*-* 05:00:00 Asia/Tokyo'
+media_backup_enabled: true

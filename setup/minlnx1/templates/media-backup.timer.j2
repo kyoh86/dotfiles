@@ -1,0 +1,9 @@
+[Unit]
+Description=Schedule the media SSD backup
+
+[Timer]
+OnCalendar={{ media_backup_calendar }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target
