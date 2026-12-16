@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+export NVIM_APPNAME=nvterm
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+bin="$HOME/.local/opt/nvterm/bin"
+export PATH="$bin:$PATH"
+
+# Start an independent editor even when invoked from an existing tmux/Neovim pane.
+unset TMUX TMUX_PANE NVIM NVIM_PID NVIM_SERVER_NAME NVIM_LISTEN_ADDRESS
+unset NVIM_PROXY_URL NVIM_PROXY_GO_PORT NVIM_PROXY_GETREG_PORT GUISE_ADDRESS VIM VIMRUNTIME
+exec "$bin/nvim" "$@"

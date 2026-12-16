@@ -1,4 +1,4 @@
-if vim.g.loaded_nvim_proxy == 1 then
+if vim.env.NVIM_APPNAME == "nvterm" or vim.g.loaded_nvim_proxy == 1 then
   return
 end
 vim.g.loaded_nvim_proxy = 1
