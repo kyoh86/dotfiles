@@ -40,4 +40,4 @@ ssh -t minlnx1 'sudo smbpasswd -a kyoh86'
 
 自宅 LAN 上の VLC で「ローカルネットワーク」から SMB サーバー `192.168.0.3` に接続し、ユーザー `kyoh86` と設定した SMB パスワードで `media` を開く。共有 URL は `smb://192.168.0.3/media`。Windows のエクスプローラーからは `\\192.168.0.3\media` を開き、動画を VLC で再生できる。
 
-共有は読み取り専用で、接続時に動画用 SSD の UUID を照合する。接続元の範囲は `media_lan_cidr` で設定する。
+SMB で認証した `kyoh86` は `media` 内のファイルを追加・編集・削除できる。接続時に動画用 SSD の UUID を照合する。接続元の範囲は `media_lan_cidr` で設定する。

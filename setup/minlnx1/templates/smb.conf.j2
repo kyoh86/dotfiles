@@ -7,7 +7,7 @@
 
 [media]
     path = /srv/media
-    read only = yes
+    read only = no
     guest ok = no
     valid users = {{ media_owner }}
     preexec = /usr/bin/findmnt --mountpoint /srv/media --source UUID={{ media_source_uuid }}
