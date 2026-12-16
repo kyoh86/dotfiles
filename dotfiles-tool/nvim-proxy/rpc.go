@@ -81,7 +81,7 @@ type routeRecord struct {
 
 func (p *proxy) routes(w http.ResponseWriter, _ *http.Request) {
 	routes := make(map[string]string)
-	for _, path := range []string{"/getreg", "/setreg", "/open", "/scratch", "/env", "/notify", "/focus-edge", "/dirty-bufs", "/rpc"} {
+	for _, path := range []string{"/getreg", "/setreg", "/env", "/notify", "/dirty-bufs", "/rpc"} {
 		routes[path] = "MessagePack-RPC"
 	}
 	records := make([]routeRecord, 0)

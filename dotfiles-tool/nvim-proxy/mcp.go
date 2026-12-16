@@ -7,40 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-func tmuxPID(ctx context.Context, session string) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	// A closed session must not resolve to another session sharing its prefix.
-	target := "=" + strings.TrimPrefix(session, "=")
-	candidates := []string{"tmux"}
-	if home, err := os.UserHomeDir(); err == nil {
-		candidates = append(candidates, filepath.Join(home, ".local/bin/tmux"))
-	}
-	candidates = append(candidates, "/usr/bin/tmux", "/bin/tmux", "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux")
-	for _, name := range candidates {
-		command, err := exec.LookPath(name)
-		if err != nil {
-			continue
-		}
-		out, err := exec.CommandContext(ctx, command, "show-environment", "-t", target, "NVIM_PID").Output()
-		value, found := strings.CutPrefix(strings.TrimSpace(string(out)), "NVIM_PID=")
-		pid, parseErr := strconv.Atoi(value)
-		if err == nil && found && parseErr == nil && pid > 0 {
-			return pid, nil
-		}
-	}
-	return 0, fmt.Errorf("tmux session %q has no NVIM_PID", session)
-}
 
 type mcpProxy struct {
 	base   string
@@ -79,15 +51,13 @@ func (p *mcpProxy) instances(ctx context.Context, current int) (any, error) {
 }
 
 func (p *mcpProxy) call(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
-	session := args["tmux_session"].(string) // validated against the public tool schema
-	delete(args, "tmux_session")
-	pid, err := tmuxPID(ctx, session)
+	pid, err := strconv.Atoi(req.Extra.Header.Get("X-Nvim-Pid"))
 	if req.Params.Name == "nvim_instances" {
 		list, err := p.instances(ctx, pid)
 		return nil, list, err
 	}
-	if err != nil {
-		return nil, nil, err
+	if err != nil || pid <= 0 {
+		return nil, nil, fmt.Errorf("X-Nvim-Pid is required; launch the client inside the target Neovim terminal")
 	}
 	body, err := json.Marshal(map[string]any{"tool": req.Params.Name, "arguments": args})
 	if err != nil {
@@ -118,14 +88,14 @@ func (p *mcpProxy) call(ctx context.Context, req *mcp.CallToolRequest, args map[
 	return nil, reply.Result, nil
 }
 
-func runMCP(port int) error {
+func runMCP(port int, base string) error {
 	if port == 0 {
 		port = 37126
 		if n, err := strconv.Atoi(os.Getenv("NVIM_MCP_PROXY_PORT")); err == nil && n > 0 && n <= 65535 {
 			port = n
 		}
 	}
-	base := strings.TrimRight(os.Getenv("NVIM_PROXY_URL"), "/")
+	base = strings.TrimRight(base, "/")
 	if base == "" {
 		base = "http://127.0.0.1:37125"
 	}
@@ -136,17 +106,7 @@ func runMCP(port int) error {
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "nvim-mcp-proxy", Version: "0.1.0"}, nil)
 	for _, def := range tools {
-		input := def.Input.CloneSchemas()
-		if input.Properties == nil {
-			input.Properties = make(map[string]*jsonschema.Schema)
-		}
-		input.Properties["tmux_session"] = &jsonschema.Schema{Type: "string", MinLength: new(1)}
-		input.Required = append(input.Required, "tmux_session")
-		description := def.Description
-		if def.Name != "nvim_instances" {
-			description += " Resolves the target Neovim from the given tmux_session."
-		}
-		mcp.AddTool(server, &mcp.Tool{Name: def.Name, Title: def.Title, Description: description, InputSchema: input, OutputSchema: def.Output}, proxy.call)
+		mcp.AddTool(server, &mcp.Tool{Name: def.Name, Title: def.Title, Description: def.Description, InputSchema: def.Input, OutputSchema: def.Output}, proxy.call)
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true}))

@@ -12,7 +12,7 @@
 - `nvim/`: Neovimの設定が含まれます。
     - `tests/`: Neovim の Lua テストと外部クライアントとの結合テスト。
     - `lua/`: Luaモジュールとプラグイン設定。
-- `dotfiles-tool/nvim-proxy/` に tmux・zsh・Git・Codex と Neovim をつなぐ Go サービスがあります。
+- `dotfiles-tool/nvim-proxy/` に zsh・Git・Codex と Neovim をつなぐ Go サービスがあります。
 - `setup/`: OS固有の初期設定スクリプト（`arch`, `ubuntu24`, `darwin`など）。
 - `bin/`: 小さなヘルパースクリプト。
 - `dotfiles-agent/`: GitHubの認証情報ヘルパーとして機能するDockerイメージをビルドします。
@@ -31,7 +31,7 @@
 ## テストのガイドライン
 
 - Lua のテストはリポジトリのルートで `nvim --headless -u NONE -i NONE -l nvim/tests/<name>_test.lua` を実行します。
-- tmux・zsh・Git・MCP の結合テストは [nvim-proxy の手順](dotfiles-tool/nvim-proxy/README.md) に従います。
+- zsh・Git・MCP の結合テストは [nvim-proxy の手順](dotfiles-tool/nvim-proxy/README.md) に従います。
 
 ## コミットとプルリクエスト
 

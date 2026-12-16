@@ -1,7 +1,6 @@
 #!/bin/sh
 
 _source_part env
-_source_part nvim
 _source_part nvim_proxy
 
 _source_part zsh_history
@@ -33,3 +32,7 @@ _source_part util/nvim_env
 _source_part util/update
 _source_part util/backup_east
 _source_part util/git_status_unsaved
+
+if [[ -n "$NVTERM_COMMANDS" ]]; then
+  path=("$NVTERM_COMMANDS" ${path:#"$NVTERM_COMMANDS"})
+fi

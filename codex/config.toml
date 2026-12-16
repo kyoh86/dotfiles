@@ -14,6 +14,7 @@ network_access = true
 
 [mcp_servers.nvim_mcp_proxy]
 url = "http://127.0.0.1:37126/mcp"
+env_http_headers = { "X-Nvim-Pid" = "NVIM_PID" }
 
 [mcp_servers.nvim_mcp_proxy.tools.nvim_instances]
 approval_mode = "approve"

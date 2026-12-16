@@ -1,5 +1,3 @@
-local tmux = require("kyoh86.lib.tmux")
-
 --- 指定された文字列を元に外部で開く
 local function count_char(text, char)
   local _, count = text:gsub(vim.pesc(char), "")
@@ -89,10 +87,6 @@ local function open_extra_cursor()
   open_extra(target)
 end
 
-local function open_extra_at(line, col)
-  return open_extra(tmux.file_at(line, col))
-end
-
 --- textobjの文字列を関連付けられた外部で開いたりする
 local function call_open_extra_operator()
   vim.opt.operatorfunc = "v:lua.require'kyoh86.conf.open_extra'.open_extra_operator"
@@ -131,7 +125,6 @@ vim.keymap.set({ "n", "x" }, "gz", "<plug>(open-extra-operator)", { desc = "Open
 
 return {
   open_extra = open_extra,
-  open_extra_at = open_extra_at,
   open_extra_operator = open_extra_operator,
   normalize_target = normalize_target,
 }

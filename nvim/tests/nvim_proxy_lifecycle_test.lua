@@ -4,7 +4,7 @@ local root = vim.fn.tempname()
 local uv, fn = vim.uv, vim.fn
 local system, uname = vim.system, uv.os_uname
 vim.notify = function() end
--- Exercise the public Ex commands without registering this test editor with tmux.
+-- Exercise the public Ex commands without connecting this test editor to the live proxy.
 require("kyoh86.lib.nvim_proxy").connect = function() end
 vim.g.nvim_proxy_autostart = 0
 vim.cmd.runtime("plugin/nvim-proxy.lua")

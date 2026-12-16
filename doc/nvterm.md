@@ -12,5 +12,6 @@ Windows Terminal の「Neovim :terminal / Ubuntu」は `nvim-terminal` worktree 
 
 - 実行ファイルは `~/.local/opt/nvterm/bin/nvim`。公式 nightly の Linux 用 tarball は `bin` と `share` を同じインストール先に展開する。
 - `NVIM_APPNAME=nvterm`。`~/.config/nvterm` はこの worktree の `nvim/` を指すシンボリックリンク。プラグイン・ShaDa・キャッシュはそれぞれの XDG ディレクトリの `nvterm/` に入る。実際の場所は `:echo stdpath('config')` などで確認できる。
-- zsh、Git、Claude は普段の HOME と XDG 設定を使う。このプロファイルの Neovim は共有 nvim-proxy に登録しない。
+- 内蔵端末の zsh は同じ worktree の `zsh/` を使う。Git、Claude、Codex の認証や履歴は普段の HOME を使う。
+- 初回はこのプロファイルの Neovim で `:NvimProxyInstall` を実行する。Git と Codex は専用のサービス（HTTP 37225、MCP 37226）を介し、内蔵端末の親 Neovim に接続する。`:NvimProxyStatus` で稼働状態とエディタの PID を確認できる。
 - Windows Terminal の追加プロファイルは `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\kyoh86-nvterm\profile.json`。普段のプロファイルと同じ WSL ディストリビューションで、`--cd ~ --exec /bin/zsh -lic "exec /path/to/worktree/dotfiles-tool/bin/nvterm"` を使う。

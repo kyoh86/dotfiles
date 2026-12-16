@@ -2,7 +2,7 @@
   {
     "name": "nvim_instances",
     "title": "List Neovim instances",
-    "description": "List Neovim instances registered in nvim-proxy for the given tmux_session.",
+    "description": "List Neovim instances registered in nvim-proxy. The parent editor is marked current when the client sends X-Nvim-Pid.",
     "inputSchema": {
       "type": "object",
       "properties": {},

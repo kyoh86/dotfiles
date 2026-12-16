@@ -22,7 +22,7 @@ import (
 	"github.com/neovim/go-client/msgpack/rpc"
 )
 
-const rpcTimeout = 1500 * time.Millisecond // the tmux client waits up to 2s
+const rpcTimeout = 1500 * time.Millisecond
 
 type editor struct {
 	conn         net.Conn
@@ -125,7 +125,6 @@ func (e *editor) getreg(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, "value", value)
 }
 
-// A selection or a capture may include the whole tmux scrollback.
 const maxTextBody = 64 << 20
 
 func decodeRequest(w http.ResponseWriter, r *http.Request, kind string, limit int64, dest any) bool {
@@ -161,28 +160,6 @@ func (e *editor) setreg(w http.ResponseWriter, r *http.Request) {
 	var result int
 	if err := e.request("nvim_call_function", &result, "setreg", []string{body.Register, *body.Value, "v"}); err != nil || result != 0 {
 		reply(w, 502, "error", "Neovim register write failed")
-		return
-	}
-	reply(w, 200, "ok", true)
-}
-
-func (e *editor) scratch(w http.ResponseWriter, r *http.Request) {
-	var body map[string]any
-	if !decodeRequest(w, r, "Scratch", maxTextBody, &body) {
-		return
-	}
-	text, ok := body["text"].(string)
-	if !ok {
-		reply(w, 400, "error", "Invalid scratch request")
-		return
-	}
-	capture := map[string]string{"text": text}
-	for _, key := range []string{"kind", "format", "pane", "cwd", "title"} {
-		capture[key], _ = body[key].(string)
-	}
-	const openCapture = "require('kyoh86.conf.tmux_capture').open(...)"
-	if err := e.request("nvim_exec_lua", nil, openCapture, []map[string]string{capture}); err != nil {
-		reply(w, 502, "error", "Neovim could not open the capture")
 		return
 	}
 	reply(w, 200, "ok", true)
@@ -248,9 +225,6 @@ func run(port int) error {
 	mux.HandleFunc("POST /dirty-bufs", p.withEditor((*editor).dirtyBufs))
 	mux.HandleFunc("POST /getreg", p.withEditor((*editor).getreg))
 	mux.HandleFunc("POST /setreg", p.withEditor((*editor).setreg))
-	mux.HandleFunc("POST /scratch", p.withEditor((*editor).scratch))
-	mux.HandleFunc("POST /open", p.withEditor((*editor).open))
-	mux.HandleFunc("POST /focus-edge", p.withEditor((*editor).focusEdge))
 	env := p.withEditor((*editor).env)
 	mux.HandleFunc("GET /env", env)
 	mux.HandleFunc("POST /env", env)
@@ -277,10 +251,11 @@ func run(port int) error {
 func main() {
 	mcpMode := flag.Bool("mcp", false, "serve the Codex MCP endpoint")
 	port := flag.Int("port", 0, "loopback HTTP port (default 37125, MCP 37126)")
+	base := flag.String("proxy-url", os.Getenv("NVIM_PROXY_URL"), "HTTP backend for MCP (default http://127.0.0.1:37125)")
 	flag.Parse()
 	var err error
 	if *mcpMode {
-		err = runMCP(*port)
+		err = runMCP(*port, *base)
 	} else {
 		if *port == 0 {
 			*port = 37125

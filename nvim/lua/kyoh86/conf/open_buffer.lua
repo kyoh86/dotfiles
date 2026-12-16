@@ -1,5 +1,3 @@
-local tmux = require("kyoh86.lib.tmux")
-
 local function with_cwd(cwd, callback)
   if cwd == nil or cwd == "" then
     return callback()
@@ -32,7 +30,6 @@ local function open_buffer(target, opener, cwd)
         repo = repo,
         cwd = vim.fn.getcwd(),
       }, opener)
-      tmux.focus_nvim_pane()
     else
       -- TODO: 修正 (多分vim.cmd.findとvim.cmd.sfindでイケる）
       vim.print("opening " .. target)
@@ -57,7 +54,6 @@ local function open_buffer(target, opener, cwd)
       elseif opener.split == "tab" then
         vim.cmd.sfind({ args = { target }, mods = { tab = vim.fn.tabpagenr() } })
       end
-      tmux.focus_nvim_pane()
     end
   end)
 end
@@ -66,10 +62,6 @@ end
 local function open_buffer_cursor(opener)
   local target = vim.fn.expand("<cfile>")
   open_buffer(target, opener)
-end
-
-local function open_buffer_at(line, col, opener, cwd)
-  return open_buffer(tmux.file_at(line, col), opener, cwd)
 end
 
 --- textobjのファイルを関連付けられた外部ファイルで開いたりする
@@ -166,6 +158,5 @@ end, { desc = "Open files under the cursor" })
 -- end, { desc = "Open files under the cursor" })
 
 return {
-  open_buffer_at = open_buffer_at,
   open_buffer = open_buffer,
 }

@@ -68,7 +68,7 @@ Neovim uses a modular Lua architecture:
 
 ### Neovim Proxy
 
-`dotfiles-tool/nvim-proxy/` contains the shared Go services for tmux, zsh, Git, and Codex. Neovim connects over MessagePack-RPC. See [the proxy README](dotfiles-tool/nvim-proxy/README.md) for installation and testing.
+`dotfiles-tool/nvim-proxy/` contains the shared Go services for zsh, Git, and Codex. Neovim connects over MessagePack-RPC. See [the proxy README](dotfiles-tool/nvim-proxy/README.md) for installation and testing.
 
 ### Mise Configuration
 
@@ -89,7 +89,7 @@ Neovim uses a modular Lua architecture:
 ## Testing Guidelines
 
 - Run Lua tests from the repository root with `nvim --headless -u NONE -i NONE -l nvim/tests/<name>_test.lua`.
-- Run the tmux and session integration tests as described in the proxy README. The session test requires ports 37125 and 37126 in its own environment.
+- Run the Git editor and session integration tests as described in the proxy README. The session test requires ports 37125 and 37126 in its own environment.
 - Prefer small, isolated tests that mock editor interactions; avoid relying on machine-specific state.
 
 ## Commit & Pull Request Guidelines

@@ -1,6 +1,8 @@
-local M = {}
-local names = { "nvim-proxy", "nvim-mcp-proxy" }
-local urls = { "http://127.0.0.1:37125", "http://127.0.0.1:37126" }
+local trial = vim.env.NVIM_APPNAME == "nvterm"
+local prefix = trial and "nvterm" or "nvim"
+local M = { port = trial and "37225" or "37125", mcp_port = trial and "37226" or "37126" }
+local names = { prefix .. "-proxy", prefix .. "-mcp-proxy" }
+local urls = { "http://127.0.0.1:" .. M.port, "http://127.0.0.1:" .. M.mcp_port }
 local checking = false
 
 function M.layout()
@@ -13,6 +15,12 @@ function M.layout()
     local service = { name = name, args = { layout.binary } }
     if i == 2 then
       table.insert(service.args, "-mcp")
+    end
+    if trial then
+      vim.list_extend(service.args, { "-port", i == 1 and M.port or M.mcp_port })
+      if i == 2 then
+        vim.list_extend(service.args, { "-proxy-url", urls[1] })
+      end
     end
     if layout.linux then
       service.target = name .. ".service"

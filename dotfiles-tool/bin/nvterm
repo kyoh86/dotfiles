@@ -5,8 +5,20 @@ export NVIM_APPNAME=nvterm
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 bin="$HOME/.local/opt/nvterm/bin"
 export PATH="$bin:$PATH"
+# The interactive shells in this editor use the same worktree.
+worktree=$(CDPATH= cd "$(dirname "$(realpath "$0")")/../.." && pwd -P)
+export ZDOTDIR="$worktree/zsh"
+# Apply the MCP configuration to both interactive and directly spawned Codex clients.
+if [ -z "${NVTERM_CODEX:-}" ]; then
+  NVTERM_CODEX=$(command -v codex || :)
+fi
+if [ -n "$NVTERM_CODEX" ]; then
+  export NVTERM_CODEX
+  export NVTERM_COMMANDS="$worktree/dotfiles-tool/nvterm-bin"
+  export PATH="$NVTERM_COMMANDS:$PATH"
+fi
 
-# Start an independent editor even when invoked from an existing tmux/Neovim pane.
+# Start an independent editor even when invoked from an existing terminal.
 unset TMUX TMUX_PANE NVIM NVIM_PID NVIM_SERVER_NAME NVIM_LISTEN_ADDRESS
-unset NVIM_PROXY_URL NVIM_PROXY_GO_PORT NVIM_PROXY_GETREG_PORT GUISE_ADDRESS VIM VIMRUNTIME
+unset NVIM_MCP_PROXY_URL NVIM_PROXY_URL NVIM_PROXY_GO_PORT NVIM_PROXY_GETREG_PORT GUISE_ADDRESS VIM VIMRUNTIME
 exec "$bin/nvim" "$@"

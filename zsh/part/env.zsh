@@ -14,7 +14,7 @@ export XDG_STATE_HOME="${XDG_STATE_HOME:-${HOME}/.local/state}"
 export XDG_CACHE_HOME=${XDG_CACHE_HOME:-${HOME}/.cache}
 
 # Zsh
-export ZDOTDIR="${XDG_CONFIG_HOME}/zsh"
+export ZDOTDIR="${ZDOTDIR:-${XDG_CONFIG_HOME}/zsh}"
 
 # 基本環境設定:
 export LANG="ja_JP.UTF-8"
