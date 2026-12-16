@@ -32,7 +32,3 @@ _source_part util/nvim_env
 _source_part util/update
 _source_part util/backup_east
 _source_part util/git_status_unsaved
-
-if [[ -n "$NVTERM_COMMANDS" ]]; then
-  path=("$NVTERM_COMMANDS" ${path:#"$NVTERM_COMMANDS"})
-fi

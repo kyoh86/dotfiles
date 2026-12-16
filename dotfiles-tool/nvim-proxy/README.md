@@ -6,7 +6,7 @@ Neovim の内蔵端末を開くと、子プロセスは親の `NVIM_PID`・`NVIM
 
 Codex は端末の `NVIM_PID` を各 MCP 要求の `X-Nvim-Pid` ヘッダーで送る。MCP サービスは同じ PID で HTTP バックエンドの `POST /rpc` を呼ぶ。`nvim_instances` は登録一覧を返し、該当するエディタを `current: true` で示す。他のツールは PID が指定されていなければエラーを返す。[全12ツールの定義](tools.json)
 
-`NVIM_APPNAME=nvterm` のプロファイルでは `nvterm-proxy`（37225）と `nvterm-mcp-proxy`（37226）を使う。このプロファイルの管理コマンドは専用のバイナリ・サービス定義・ログを扱う。[WSL プロファイルの使い方](../../doc/nvterm.md)
+[Windows Terminal での起動と内蔵端末の操作](../../doc/nvim-terminal.md)
 
 ## サービスの管理
 
@@ -75,6 +75,6 @@ HTTP は下記の結合テストで既存クライアントと両サービスを
 
 内蔵端末で実行した Git が `:wq` でコミットを完了することは `python3 nvim/tests/guise_commit_test.py` で検証する。vim-guise を lazy.nvim の既定ディレクトリ以外に置いた場合は `NVIM_GUISE_PATH` にそのパスを指定する。
 
-固定ポートと通常の起動順序の回帰テストは `python3 nvim/tests/nvim_proxy_session_test.py` で実行する。`TEST_NVIM_APPNAME=nvterm` を付けると検証プロファイルのサービス定義と専用ポートを使う。一時ディレクトリに生成した2つの Go サービスと Neovim を起動する。MCP の初期化・12ツール・セッション終了と Git フックの動作を確認する。Linux で実サービスがポートを使用中なら、依存取得後に `unshare -Urn sh -c 'ip link set lo up && exec python3 nvim/tests/nvim_proxy_session_test.py'` でネットワークを隔離して実行できる。
+固定ポートと通常の起動順序の回帰テストは `python3 nvim/tests/nvim_proxy_session_test.py` で実行する。一時ディレクトリに生成した2つの Go サービスと Neovim を起動する。MCP の初期化・12ツール・セッション終了と Git フックの動作を確認する。Linux で実サービスがポートを使用中なら、依存取得後に `unshare -Urn sh -c 'ip link set lo up && exec python3 nvim/tests/nvim_proxy_session_test.py'` でネットワークを隔離して実行できる。
 
 サービス管理のエラー時の動作は `nvim --headless -u NONE -i NONE -l nvim/tests/nvim_proxy_lifecycle_test.lua` で検証する。一時ディレクトリと systemd・launchd のテスト用コマンドを使う。

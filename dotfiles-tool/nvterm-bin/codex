@@ -1,4 +1,0 @@
-#!/bin/sh
-set -eu
-exec "$NVTERM_CODEX" -c "mcp_servers.nvim_mcp_proxy.url=\"$NVIM_MCP_PROXY_URL\"" \
-  -c 'mcp_servers.nvim_mcp_proxy.env_http_headers={"X-Nvim-Pid"="NVIM_PID"}' "$@"

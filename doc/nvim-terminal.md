@@ -1,0 +1,9 @@
+# WSL で Neovim の内蔵端末を使う
+
+Windows Terminal の既定「1. Neovim / Ubuntu」は、WSL のホームで `/bin/zsh -lic "exec nvim"` を実行し、`main` の `~/.config/nvim` を使う。通常プロファイルで以前の tmux 連携用 nvim-proxy を使っていた場合は、この Neovim で一度 `:NvimProxyUpdate` を実行すると Codex が親の Neovim に接続できる。
+
+## 端末操作
+
+1. ノーマルモードで `t<Tab>` を押すと、新しいタブでシェルに入力できる。`tx` は横分割、`tv` は縦分割。`tcx` と `tcv` は開いているファイルのディレクトリで起動する。
+2. 端末入力中も `Ctrl-W` に続けて `h/j/k/l` で隣のウインドウへ移れる。`Ctrl-Q Ctrl-W` または `Ctrl-W Ctrl-W` で panedit に入り、`v/s` で縦・横分割、`u` で親を選択、`f` で入れ替え、`r` で回転、`q` で終了する。
+3. Claude などを分割で使っているときは `Ctrl-\ Ctrl-n` → `:tab split` で同じ端末を一時的に全面表示できる。`:tabclose` で元の分割に戻る。`:hide` で隠した端末は `<leader>fb` のバッファ一覧から選び、`i` で入力を再開する。

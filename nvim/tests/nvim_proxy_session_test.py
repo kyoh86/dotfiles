@@ -18,10 +18,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import build_opener, ProxyHandler, Request
 
 ROOT = Path(__file__).resolve().parents[2]
-PROFILE = os.environ.get("TEST_NVIM_APPNAME", "nvim")
-assert PROFILE in ("nvim", "nvterm")
-PROXY_PORT, MCP_PORT = (37225, 37226) if PROFILE == "nvterm" else (37125, 37126)
-PROXY_NAME, MCP_NAME = f"{PROFILE}-proxy", f"{PROFILE}-mcp-proxy"
+PROXY_PORT, MCP_PORT = 37125, 37126
+PROXY_NAME, MCP_NAME = "nvim-proxy", "nvim-mcp-proxy"
 PROXY_URL, MCP_URL = (f"http://127.0.0.1:{p}" for p in (PROXY_PORT, MCP_PORT))
 HTTP = build_opener(ProxyHandler({}))
 
@@ -137,9 +135,9 @@ def run_test(tmp, stack):
     config = home / ".config"
     zdot = tmp / "zsh"
     zdot.mkdir()
-    (config / PROFILE).mkdir(parents=True)
+    (config / "nvim").mkdir(parents=True)
     path = os.environ["PATH"]
-    env = dict(NVIM_APPNAME=PROFILE, HOME=str(home), PATH=f"{bin_dir}:{path}", XDG_RUNTIME_DIR=str(tmp),
+    env = dict(HOME=str(home), PATH=f"{bin_dir}:{path}", XDG_RUNTIME_DIR=str(tmp),
                XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(home / "data"),
                ZDOTDIR=str(zdot), TERM="xterm-256color",
                SHELL=shutil.which("zsh"))
@@ -235,8 +233,8 @@ esac
     (zdot / ".zshrc").write_text("\n".join("source " + shlex.quote(str(ROOT / "zsh/part" / f"{name}.zsh"))
                                          for name in ("nvim_proxy", "zsh_history", "zsh_notify_done", "util/git_status_unsaved")))
     for folder in ("lua", "plugin"):
-        (config / PROFILE / folder).symlink_to(ROOT / "nvim" / folder)
-    (config / PROFILE / "init.lua").write_text("""
+        (config / "nvim" / folder).symlink_to(ROOT / "nvim" / folder)
+    (config / "nvim" / "init.lua").write_text("""
 vim.env.GUISE_ADDRESS = 'guise-' .. vim.fn.getpid()
 vim.env.EDITOR = 'editor-' .. vim.fn.getpid()
 vim.env.VISUAL = vim.env.EDITOR
@@ -283,6 +281,7 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
         wait_for(lambda: Path(address).is_socket())
         wait_for(lambda: expr(address, "len(nvim_list_uis())") == "1")
         pid = expr(address, "getpid()")
+        wait_for(lambda: any(str(r["pid"]) == pid for r in api(PROXY_PORT, "routes")[0]))
         assert expr(address, "$NVIM_PID") == pid
         assert expr(address, "$NVIM_SERVER_NAME") == address
         assert expr(address, "$NVIM_PROXY_URL") == PROXY_URL
@@ -292,7 +291,6 @@ vim.env.PROXY_SESSION_SAMPLE = 'sample-' .. vim.fn.getpid()
         shells[name] = int(expr(address, "&channel"))
         expr(address, "execute('let g:test_shell_buf = bufnr() | wincmd p')")
         out = tmp / f"{name}.out"
-        wait_for(lambda: any(str(r["pid"]) == pid for r in api(PROXY_PORT, "routes")[0]))
         cmd = f'nvim_proxy_import_env PROXY_SESSION_SAMPLE && print -r -- "$PROXY_SESSION_SAMPLE:$REACT_EDITOR:$NVIM_PID" > {shlex.quote(str(out))}'
         send_shell(name, cmd)
         wait_for(out.exists)
