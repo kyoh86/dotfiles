@@ -51,7 +51,7 @@ wezterm.on("open-new-window", function(window, pane)
 end)
 
 return {
-  default_prog = { "/opt/homebrew/bin/tmux", "new-session" },
+  default_prog = { "/bin/zsh", "-lic", "exec nvim" },
   -- Workaround for https://github.com/wez/wezterm/issues/5263
   enable_wayland = false,
 

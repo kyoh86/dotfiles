@@ -1,7 +1,6 @@
-# Neovim/tmuxのペイン配置について
+# Neovim のウインドウ配置
 
-Neovim,tmuxのペイン配置をキーボード操作する方法を、同じI/Fで扱えるようにする。
-NOTE: Neovimでは `window` 、tmuxでは `pane` だが、紛らわしいのでともに「`Pane`ペイン」と呼ぶことにする。
+panedit で分割をキーボード操作する。
 
 <style>
 .view {
@@ -913,11 +912,9 @@ var root Node
 
 ### モード開始
 
-- **Neovim**: `<C-w><C-w>` でモードに入る
-- **tmux**: `prefix + C-w` でモードに入る
+- `<C-w><C-w>` または `<C-q><C-w>` でモードに入る
 
 ### 注意事項
 
 - `h`/`j`/`k`/`l` は仕様にはないが、実用的な UX 向上として実装されている
-- Neovim と tmux で同等の操作感を目指している
 - 一部の機能（rotate 等）は Neovim の API 制限により「best-effort」実装となっている

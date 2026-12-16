@@ -3,4 +3,4 @@
 if [ "$#" -eq 0 ]; then
   set -- install
 fi
-make -C "${XDG_CONFIG_HOME:-${HOME}/.config}/dotfiles-tool" "$@"
+make -C "$(dirname "$0")/../../dotfiles-tool" "$@"
