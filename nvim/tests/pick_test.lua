@@ -83,14 +83,19 @@ local function check()
   assert(#chosen == 2, "Ctrl action must receive marked items")
 
   chosen = nil
+  local previewed
   interact(function()
-    P.start("Marked", { "one", "two" }, {
+    P.start("Marked", { "one", "two", "three" }, {
+      preview = function(_, item)
+        previewed = item
+      end,
       choose = function(item)
         chosen = (chosen or "") .. item
       end,
     })
-  end, function() end, "<C-a><C-q>")
-  assert(chosen == "onetwo", "Ctrl-q must choose marked items")
+  end, function() end, "<Tab><Tab><C-x><C-n><C-x><C-n><C-q>")
+  assert(previewed == "one", "Tab must preview the current item")
+  assert(chosen == "onetwo", "Ctrl-q must choose the items marked with Ctrl-x")
 
   local phase = 0
   timer = vim.uv.new_timer()

@@ -8,7 +8,6 @@ local spec = {
     require("mini.pick").setup({
       mappings = {
         choose_marked = "<C-q>",
-        toggle_preview = "<C-w>",
       },
     })
     vim.ui.select = function(items, opts, on_choice)
