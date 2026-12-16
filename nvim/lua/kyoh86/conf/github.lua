@@ -27,9 +27,6 @@ end, { nargs = 1, desc = "Create new issue comment in the current repository" })
 
 -- GitHub Pull Request のコメント追加 コマンド
 vim.api.nvim_create_user_command("GitHubPullRequestComment", function(opts)
-  local target = { type = "pr" }
-  if #opts.args > 0 then
-    target.number = opts.args[1]
-  end
+  local target = { type = "pr", number = opts.fargs[1] }
   require("kyoh86.conf.github.comment").create(target)
 end, { nargs = "?", desc = "Create new pull-request comment in the current repository" })

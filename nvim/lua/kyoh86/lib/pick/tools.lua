@@ -92,38 +92,6 @@ local function plugins()
   })
 end
 
-local function tmux(kind)
-  local format = kind == "session" and "#{session_id}\t#{session_name}\t#{session_windows}" or "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_command}\t#{pane_title}"
-  local args = kind == "session" and { "tmux", "list-sessions", "-F", format } or { "tmux", "list-panes", "-a", "-F", format }
-  local function select(item)
-    if kind == "session" then
-      P.command({ "tmux", "switch-client", "-t", item.id }, {}, function() end)
-    else
-      P.command({ "tmux", "switch-client", "-t", item.id }, {}, function()
-        P.command({ "tmux", "select-pane", "-t", item.id }, {}, function() end)
-      end)
-    end
-  end
-  P.cli("tmux " .. kind, args, function(text)
-    return vim.tbl_map(function(line)
-      return { text = line, id = line:match("^[^\t]+") }
-    end, P.lines(text))
-  end, { choose = select, actions = {
-    { name = "選択", key = "<C-e>", run = P.each(select) },
-    {
-      name = "終了",
-      key = "<C-d>",
-      run = function(items)
-        P.confirm("Kill " .. #items .. " " .. kind .. "(s)?", function()
-          for _, item in ipairs(items) do
-            P.command({ "tmux", "kill-" .. kind, "-t", item.id }, {}, function() end)
-          end
-        end)
-      end,
-    },
-  } })
-end
-
 function M.parse_history(lines)
   local entries, pending = {}, ""
   for _, line in ipairs(lines) do
@@ -145,53 +113,32 @@ function M.parse_history(lines)
   return items
 end
 
-local function paste(items, target)
-  if not vim.env.TMUX then
-    return P.notify("tmuxの外では履歴を送れません")
-  end
-  local text = table.concat(
-    vim.tbl_map(function(item)
-      return item.command
-    end, items),
-    "\n"
-  )
-  P.command({ "tmux", "load-buffer", "-b", "mini-pick-history", "-" }, { stdin = text }, function()
-    P.command({ "tmux", "paste-buffer", "-d", "-p", "-t", target, "-b", "mini-pick-history" }, {}, function()
-      P.command({ "tmux", "select-pane", "-t", target }, {}, function() end)
-    end)
-  end)
-end
-
-function M.history(opts)
-  opts = opts or {}
+function M.history()
   local buf = vim.api.nvim_get_current_buf()
+  local terminal = vim.bo[buf].buftype == "terminal"
   local items = M.parse_history(vim.fn.readfile(vim.env.HISTFILE or vim.fn.expand("~/.zsh_history")))
+  local function paste(selected)
+    local lines = vim.tbl_map(function(item)
+      return item.command
+    end, selected)
+    local text = table.concat(lines, "\n")
+    if vim.api.nvim_get_current_buf() ~= buf then
+      return P.notify("元のバッファを表示できません")
+    end
+    if terminal and vim.fn.jobwait({ vim.bo[buf].channel }, 0)[1] ~= -1 then
+      return P.notify("元の端末は終了しました")
+    end
+    P.insert(text)
+    if terminal then
+      vim.cmd.startinsert()
+    end
+  end
   P.start("Zsh history", items, {
     choose = function(item)
-      if opts.target then
-        paste({ item }, opts.target)
-      elseif vim.bo[buf].buftype == "terminal" then
-        local channel = vim.b[buf].terminal_job_id
-        vim.api.nvim_chan_send(channel, item.command)
-        vim.cmd.startinsert()
-      else
-        P.insert(item.command)
-      end
+      paste({ item })
     end,
-    actions = { {
-      name = "tmuxに貼り付け",
-      key = "<C-y>",
-      run = function(selected)
-        paste(selected, opts.target or "!")
-      end,
-    } },
+    actions = { { name = "履歴を貼り付け", key = "<C-y>", run = paste } },
   })
-end
-
-function M.start_tmux(target)
-  require("kyoh86.lib.tmux").focus_nvim_pane()
-  require("lazy").load({ plugins = { "mini.pick" } })
-  M.history({ target = target })
 end
 
 local function emoji(slug)
@@ -222,19 +169,10 @@ function M.setup()
     end)
   end
   P.register("lazy_nvim", "<leader><leader>p", "lazy.nvim プラグイン", plugins)
-  P.register("tmux-session", "<leader>fts", "tmux セッション", function()
-    tmux("session")
-  end)
-  P.register("tmux-pane", "<leader>ftp", "tmux ペイン", function()
-    tmux("pane")
-  end)
   P.register("zsh_history", "<C-x>y", "Zsh History", M.history, "t")
-  vim.keymap.set("t", "<C-x><C-y>", function()
-    M.history()
-  end, { desc = "[pick] Zsh History" })
-  P.register("zsh_history_tmux", nil, "Zsh History → tmux", function(opts)
-    M.history({ target = opts.target or "!" })
-  end)
+  for _, key in ipairs({ "<C-x><C-y>", "<C-x>r", "<C-x><C-r>" }) do
+    vim.keymap.set("t", key, M.history, { desc = "[pick] Zsh History" })
+  end
   P.register("emoji-emoji", "<leader>fee", "絵文字", function()
     emoji(false)
   end)

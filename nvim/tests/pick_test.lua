@@ -172,6 +172,31 @@ local function check()
   })
   assert(#history == 2 and history[1].command == "echo one" and history[2].command == "printf \ntwo")
 
+  local directory = vim.fn.tempname()
+  vim.fn.mkdir(directory)
+  vim.env.HISTFILE = directory .. "/history"
+  vim.fn.writefile({ "print first > result\\", "print second >> result" }, vim.env.HISTFILE)
+  vim.cmd.new()
+  local shell = vim.fn.jobstart({ "zsh", "-f", "-i" }, { term = true, cwd = directory, env = { PS1 = "READY> ", ZDOTDIR = directory } })
+  assert(vim.wait(3000, function()
+    return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("READY>", 1, true)
+  end))
+  interact(function()
+    P.registry.zsh_history.run({})
+  end, function(items)
+    assert(items[1].command == "print first > result\nprint second >> result")
+  end, "<CR>")
+  local result = directory .. "/result"
+  assert(vim.fn.filereadable(result) == 0, "history executed before Enter")
+  vim.api.nvim_chan_send(shell, "\r")
+  assert(vim.wait(3000, function()
+    return vim.fn.filereadable(result) == 1 and #vim.fn.readfile(result) == 2
+  end))
+  assert(vim.deep_equal(vim.fn.readfile(result), { "first", "second" }))
+  vim.fn.jobstop(shell)
+  vim.cmd.bwipeout({ bang = true })
+  vim.fn.delete(directory, "rf")
+
   local session = vim.fn.tempname()
   vim.fn.writefile({
     vim.json.encode({ type = "session_meta", payload = { id = "fixture", cwd = "/work/project", timestamp = "2026-01-01" } }),

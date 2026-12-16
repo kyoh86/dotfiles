@@ -13,7 +13,6 @@ local spec = {
     end,
     config = function()
       vim.api.nvim_create_user_command("GuiseEdit", function(opts)
-        require("kyoh86.lib.tmux").focus_nvim_pane()
         -- :tab drop can reuse the last empty window. Keep a tab to return to after :wq.
         if vim.fn.tabpagenr("$") == 1 and vim.fn.winlayout()[1] == "leaf" then
           vim.cmd.tabnew()
@@ -49,9 +48,8 @@ local spec = {
   {
     "thinca/vim-themis",
     config = function()
-      local envar = require("kyoh86.lib.envar")
       local path = kyoh86.lazydir("vim-themis") -- lazydir is defined in preload.lua
-      envar.set_tmux("PATH", envar.PATH .. ":" .. path .. "/bin")
+      vim.env.PATH = vim.env.PATH .. ":" .. path .. "/bin"
     end,
   },
 }

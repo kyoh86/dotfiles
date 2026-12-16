@@ -28,7 +28,6 @@ local function check()
       end,
     }
   end
-  require("kyoh86.lib.tmux").focus_nvim_pane = function() end
   vim.cmd.runtime("lua/kyoh86/conf/open_buffer.lua")
   vim.cmd.runtime("lua/kyoh86/conf/github.lua")
   P.terminal = function(argv)

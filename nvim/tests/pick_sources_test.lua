@@ -38,8 +38,6 @@ local function check()
       else
         text = vim.json.encode({ { number = 1, title = "Fixture", url = "https://github.com/owner/repo/issues/1", state = "open", body = vim.NIL } })
       end
-    elseif argv[1] == "tmux" then
-      text = "$1\tsession\t1\n"
     elseif argv[1] == "git" then
       if vim.list_contains(argv, "status") then
         text = "R  new name.txt\0old name.txt\0?? untracked.txt\0"
@@ -80,8 +78,6 @@ local function check()
     "gogh-project",
     "gogh-worktree",
     "gogh-repo",
-    "tmux-session",
-    "tmux-pane",
     "github-repo-issues",
     "github-pulls",
     "github-my-issues",

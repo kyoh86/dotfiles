@@ -85,8 +85,8 @@ function M.insert(text, before)
   vim.api.nvim_put(vim.split(text, "\n", { plain = true }), "c", not before, true)
 end
 
-function M.terminal(argv, cwd)
-  vim.cmd.enew()
+function M.terminal(argv, cwd, layout)
+  vim.cmd[layout or "enew"]()
   vim.fn.jobstart(argv, { term = true, cwd = cwd })
   vim.cmd.startinsert()
 end

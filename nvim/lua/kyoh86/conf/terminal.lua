@@ -29,7 +29,6 @@ for _, key in ipairs({ "h", "j", "k", "l", "<C-h>", "<C-j>", "<C-k>", "<C-l>", "
   vim.keymap.set("t", "<C-w>" .. key, terminal_normal .. "<C-w>" .. key, { remap = true })
 end
 
--- tmux enters layout-paredit with its prefix (Ctrl-Q) followed by Ctrl-W.
 vim.keymap.set("n", "<C-q><C-w>", "<C-w><C-w>", { remap = true, desc = "panedit で分割を編集する" })
 vim.keymap.set("t", "<C-q><C-w>", terminal_normal .. "<C-w><C-w>", { remap = true, desc = "panedit で分割を編集する" })
 

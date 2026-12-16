@@ -13,13 +13,15 @@ function M.create(target)
     target.type,
     "comment",
     "--editor",
-    target.number,
   }
+  if target.number then
+    table.insert(words, tostring(target.number))
+  end
   if target.repo ~= nil then
     table.insert(words, "--repo")
     table.insert(words, target.repo)
   end
-  require("kyoh86.lib.tmux").run(words, { quit = "wait" })
+  require("kyoh86.lib.pick").terminal(words, nil, "new")
 end
 
 return M

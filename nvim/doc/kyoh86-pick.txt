@@ -46,14 +46,13 @@ code action は Neovim 標準の実装を使い、選択UIのみ mini.pick に�
   <leader>fpl / fpw / fpr gogh project / worktree / remote repo
   <leader><leader>p      lazy.nvimプラグイン
   <leader>fap / fcs       AWS profile / Codex session
-  <leader>fts / ftp       tmux session / pane
   <leader>fdp / fdt       DocBase記事 / template
   <leader>fin / fib       Inkdrop note / book
   <leader>fit / fis       Inkdrop tag / status
   <leader>fza             Zenn記事
   <leader>fee / fes       絵文字 / slug
   terminal の <C-x>y または <C-x><C-y>  Zsh履歴
-  Zsh の <C-x><C-r> または <C-x>r      Neovimで履歴選択→tmuxに貼り付け
+  terminal の <C-x><C-r> または <C-x>r  同じ履歴選択を開く
 
 個別アクション ~
 
@@ -74,8 +73,7 @@ code action は Neovim 標準の実装を使い、選択UIのみ mini.pick に�
                <C-g> GitHub Issues、<C-k> clone
   プラグイン   <C-b> browse、<C-e> ディレクトリ、<C-f> 配下ファイル
                <C-g> 設定を検索
-  tmux         <C-e> 選択、<C-d> 終了
-  Zsh履歴      <C-y> tmuxに貼り付け（Enterは送らない）
+  Zsh履歴      <C-y> 選択した履歴を元の端末に貼り付け、編集してから実行
   LSP client   <C-d> 停止、<C-k> 強制停止、<C-r> 再起動
   outgoing     <C-l> 選択した呼び出し先をさらに展開
   Codex        <CR> resume、<C-e> JSONL、<C-d> 削除
