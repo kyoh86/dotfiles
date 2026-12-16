@@ -163,8 +163,10 @@ function update_neovim {
     echo clean
     sudo rm -r /usr/local/share/nvim/
     echo make
-    make CMAKE_BUILD_TYPE=Release CMAKE_EXTRA_FLAGS="-DCMAKE_INSTALL_PREFIX=/usr/local"
+    GIT_CEILING_DIRECTORIES="$PWD/.deps/build/src" \
+      make CMAKE_BUILD_TYPE=Release CMAKE_EXTRA_FLAGS="-DCMAKE_INSTALL_PREFIX=/usr/local"
     echo install
+    GIT_CEILING_DIRECTORIES="$PWD/.deps/build/src" \
     sudo make install
     popd
 }

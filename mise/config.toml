@@ -55,6 +55,7 @@ uv = "latest"
 "github:kyoh86/nvim-plugin-triage" = "latest"
 wrangler = { version = "latest", allow_builds = ["esbuild", "sharp", "workerd"] }
 ansible = { version = "latest", expose = ["ansible-core"] }
+zig = "latest"
 
 [tools.deno]
 version = "latest"
