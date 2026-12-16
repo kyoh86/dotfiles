@@ -1,169 +1,27 @@
---- feline(statusline)にCWDのGit情報を表示する
+--- 作業ディレクトリの Git 状態を表示する
 
-local stat = {}
-local watch_handler = assert(vim.uv.new_fs_event())
-local timer_handler = assert(vim.uv.new_timer())
-local gitdir = ""
-local defer = require("kyoh86.lib.defer")
-
-local function notify_update_core()
-  vim.api.nvim_exec_autocmds("User", { pattern = "UpdateHeirlineGitStatus" })
-  vim.cmd("redrawstatus")
-end
-
-local notify_update_debounced, _ = defer.debounce_trailing(notify_update_core, 500)
-
-local function notify_update()
-  if notify_update_debounced == nil then
-    return -- エラーはlib/defer.luaですでに吐いてるので要らない
-  end
-  notify_update_debounced()
-end
-
-local function start_timer()
-  timer_handler:start(5000, 5000, vim.schedule_wrap(notify_update))
-end
-
-local function stop_timer()
-  timer_handler:stop()
-end
-
-local function start_watching()
-  if not vim.fn.filereadable(gitdir) then
-    return
-  end
-  vim.uv.fs_event_start(
-    watch_handler,
-    gitdir .. "/index",
-    {},
-    vim.schedule_wrap(function(err, _, _)
-      if err then
-        vim.notify("failed to watch git-path: " .. err, vim.log.levels.WARN)
-        return
-      end
-      notify_update()
-    end)
-  )
-end
-
-local function stop_watching()
-  watch_handler:stop()
-end
-
-local au = require("kyoh86.lib.autocmd")
-local group = au.group("kyoh86.plug.heirline.git", true)
-
-group:hook("DirChangedPre", {
-  pattern = "global",
-  callback = stop_watching,
-})
-
-group:hook("DirChanged", {
-  pattern = "global",
-  callback = function(ev)
-    notify_update()
-    gitdir = ev.file .. "/.git"
-    start_watching()
-  end,
-})
-
-group:hook("User", {
-  pattern = "Kyoh86TermNotifReceived:precmd:*",
-  callback = require("kyoh86.lib.func").vind_all(notify_update),
-})
-
-group:hook({ "FileChangedShellPost", "FileWritePost", "BufWritePost", "TermLeave" }, {
-  callback = notify_update,
-})
-
-group:hook("VimLeavePre", {
-  callback = stop_timer,
-})
-
-start_timer()
-
---- Split a line which holds branch status from git-stauts-porcelain
---- The line holds a local branch name, remote, ahead and behind commit counts like below.
----     ## main...origin/main [ahead 3, behind 2]
---- Eash words can be dropped if it has no significant value like below.
----     ## main...origin/main [behind 9]
----
----     ## feature-1
----
---- This function will returns branch, remote, ahead and behind for each.
+-- Porcelain v1 uses e.g. "## main...origin/main [ahead 3, behind 2]".
 ---@param line string  A line of the branch in git-status-porcelain
 ---@return string, string|nil, number, number
 local function split_branch_line(line)
-  local words = vim.fn.split(line, "\\.\\.\\.\\|[ \\[\\],]")
-  if #words == 2 then
-    return words[2], nil, 0, 0
-  elseif #words > 3 then
-    local info = {}
-    local key = ""
-    for i, r in ipairs(words) do
-      if i > 3 then
-        if key ~= "" then
-          info[key] = r
-          key = ""
-        else
-          key = r
-        end
-      end
-    end
-    return words[2], words[3], info["ahead"], info["behind"]
-  else
-    return words[2], words[3], 0, 0
+  local branch, remote, tracking = line:match("^## (.-)%.%.%.(%S+)%s*(.*)$")
+  if branch then
+    return branch, remote, tonumber(tracking:match("ahead (%d+)")) or 0, tonumber(tracking:match("behind (%d+)")) or 0
   end
+  local name = line:sub(4):gsub("^No commits yet on ", ""):gsub("^Initial commit on ", "")
+  return name, nil, 0, 0
 end
 
-local function signif(x)
-  if x == nil then
-    return false
-  elseif type(x) == "number" then
-    return x ~= 0
-  elseif type(x) == "string" then
-    local n = tonumber(x)
-    if n == nil then
-      return x ~= ""
-    end
-    return n ~= 0
-  end
-end
-
-local ERROR_NOT_GIT_REPOSITORY = "fatal: not a git repository"
-local ERROR_NOT_GIT_WORKTREE = "fatal: this operation must be run in a work tree"
-
-local function get_git_stat(path)
-  stop_watching()
-  local completed = vim
-    .system({ "git", "--no-optional-locks", "status", "--porcelain", "--branch", "--ahead-behind", "--untracked-files", "--renames" }, {
-      cwd = path,
-      text = true,
-    })
-    :wait()
-  start_watching()
-  local info = { has_git = false, ahead = 0, behind = 0, unmerged = 0, untracked = 0, staged = 0, unstaged = 0, dirty = false }
-  if completed.code ~= 0 then
-    if string.sub(completed.stderr, 1, string.len(ERROR_NOT_GIT_REPOSITORY)) == ERROR_NOT_GIT_REPOSITORY then
-      return info
-    end
-    if string.sub(completed.stderr, 1, string.len(ERROR_NOT_GIT_WORKTREE)) == ERROR_NOT_GIT_WORKTREE then
-      return info
-    end
-
-    local msg = "failed to call git-status (code: " .. completed.code .. ") " .. completed.stderr
-    vim.print(msg)
-    return info
-  end
-  for _, file in next, vim.fn.split(completed.stdout, "\n") do
+local function parse_status(stdout)
+  local info = { ahead = 0, behind = 0, unmerged = 0, untracked = 0, staged = 0, unstaged = 0, dirty = false }
+  for _, file in next, vim.fn.split(stdout, "\n") do
     local staged = string.sub(file, 1, 1)
     local unstaged = string.sub(file, 2, 2)
     local changed = string.sub(file, 1, 2)
     if changed == "##" then
       -- ブランチ名を取得する
       info.branch, info.remote, info.ahead, info.behind = split_branch_line(file)
-      info.dirty = info.dirty or signif(info.ahead) or signif(info.behind)
-      info.has_git = info.branch ~= ""
+      info.dirty = info.ahead > 0 or info.behind > 0
     elseif staged == "U" or unstaged == "U" or changed == "AA" or changed == "DD" then
       info.unmerged = info.unmerged + 1
       info.dirty = true
@@ -184,11 +42,55 @@ local function get_git_stat(path)
   return info
 end
 
+-- Keep Git I/O off the redraw path. Only display results for the active cwd.
+local stat, stat_cwd = {}, nil
+local running, pending = false, false
+local function refresh()
+  if running then
+    pending = true
+    return
+  end
+  local cwd = vim.fn.getcwd()
+  running = true
+  local ok = pcall(
+    vim.system,
+    { "git", "--no-optional-locks", "status", "--porcelain", "--branch", "--ahead-behind", "--untracked-files", "--renames" },
+    {
+      cwd = cwd,
+      env = { LC_ALL = "C" },
+      text = true,
+    },
+    vim.schedule_wrap(function(result)
+      running = false
+      if vim.fn.getcwd() == cwd then
+        stat_cwd = cwd
+        stat = result.code == 0 and parse_status(result.stdout) or {}
+        vim.cmd.redrawstatus()
+      end
+      if pending or vim.fn.getcwd() ~= cwd then
+        pending = false
+        refresh()
+      end
+    end)
+  )
+  if not ok then
+    running = false
+    stat = {}
+    vim.cmd.redrawstatus()
+  end
+end
+
+local group = require("kyoh86.lib.autocmd").group("kyoh86.plug.heirline.git", true)
+group:hook({ "DirChanged", "FileChangedShellPost", "FileWritePost", "BufWritePost", "TermLeave" }, { callback = refresh })
+group:hook("User", { pattern = "Kyoh86TermNotifReceived:precmd:*", callback = refresh })
+vim.fn.timer_start(5000, refresh, { ["repeat"] = -1 })
+vim.schedule(refresh)
+
 local function numeric_stat_module(prefix, key)
   return {
     provider = function()
       local s = stat[key]
-      if signif(s) then
+      if s > 0 then
         return prefix .. s --󰛄 x
       end
     end,
@@ -201,7 +103,7 @@ local LocalBranch = {
   provider = function()
     -- local
     if stat.branch ~= nil then
-      return "\u{F418}" .. stat.branch
+      return "\u{F418}" .. stat.branch:gsub("%%", "%%%%")
     end
   end,
 }
@@ -210,7 +112,7 @@ local RemoteBranch = {
   provider = function()
     -- remote
     if stat.remote ~= nil then
-      return " \u{F427}" .. stat.remote
+      return " \u{F427}" .. stat.remote:gsub("%%", "%%%%")
     else
       return " \u{F0674} "
     end
@@ -249,13 +151,8 @@ local status = {
       end,
     },
     condition = function()
-      stat = get_git_stat(vim.fn.getcwd())
-      return stat.has_git
+      return stat.branch ~= nil and stat_cwd == vim.fn.getcwd()
     end,
-  },
-  update = {
-    "User",
-    pattern = "UpdateHeirlineGitStatus",
   },
 }
 

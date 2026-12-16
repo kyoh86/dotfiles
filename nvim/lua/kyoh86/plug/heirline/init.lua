@@ -7,7 +7,7 @@ local function setup_heirline()
     palette.set(vim.g[colors_name .. "_palette"])
 
     vim.opt.showmode = false -- winbar color で表示するので、vim標準のモード表示は隠す
-    vim.opt.laststatus = 0
+    vim.opt.laststatus = 3
 
     local winbar = require("kyoh86.plug.heirline.winbar")
     local status = require("kyoh86.plug.heirline.status")
@@ -21,7 +21,6 @@ local function setup_heirline()
       winbar = winbar,
       statusline = status,
     })
-    -- status.setup()
   end, true)
 end
 

@@ -45,6 +45,7 @@ local indicator = { -- see :help mode(1)
 
 return {
   provider = function()
-    return "\u{00A0}" .. indicator[vim.fn.mode(1)]
+    local mode = vim.fn.mode(1)
+    return "\u{00A0}" .. (indicator[mode] or indicator[mode:sub(1, 2)] or indicator[mode:sub(1, 1)] or mode)
   end,
 }
