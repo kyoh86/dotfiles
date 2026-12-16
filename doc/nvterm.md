@@ -4,9 +4,9 @@ Windows Terminal の「Neovim :terminal / Ubuntu」は `nvim-terminal` worktree 
 
 ## 試し方
 
-1. 検証側の Neovim で `:tabnew | terminal` を実行し、シェルで `claude` を起動する。
-2. `Ctrl-\`、`Ctrl-n` の順に押すと端末ノーマルモードになる。`gT` で元のタブに戻って編集できる。`gt` で端末タブに戻り、`i` で入力を再開する。
-3. 端末ノーマルモードで `:vsplit` を使うと幅を変えて描画を比較できる。`:only` で同じタブの端末を全面に戻す。
+1. ノーマルモードで `t<Tab>` を押すと、新しいタブでシェルに入力できる。`tx` は横分割、`tv` は縦分割。`tcx` と `tcv` は開いているファイルのディレクトリで起動する。
+2. 端末入力中も `Ctrl-W` に続けて `h/j/k/l` で隣のウインドウへ移れる。`Ctrl-Q Ctrl-W` または `Ctrl-W Ctrl-W` で panedit に入り、`v/s` で縦・横分割、`u` で親を選択、`f` で入れ替え、`r` で回転、`q` で終了する。
+3. Claude などを分割で使っているときは `Ctrl-\ Ctrl-n` → `:tab split` で同じ端末を一時的に全面表示できる。`:tabclose` で元の分割に戻る。`:hide` で隠した端末は `<leader>fb` のバッファ一覧から選び、`i` で入力を再開する。
 
 ## プロファイルの構成
 
