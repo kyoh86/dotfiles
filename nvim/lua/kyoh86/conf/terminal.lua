@@ -23,17 +23,53 @@ for _, mapping in ipairs({
   end, { desc = mapping[4] })
 end
 
--- Delegate to the same normal-mode mappings as an editing window (including panedit).
-local terminal_normal = [[<C-\><C-n>]]
-for _, key in ipairs({ "h", "j", "k", "l", "<C-h>", "<C-j>", "<C-k>", "<C-l>", "<C-w>" }) do
-  vim.keymap.set("t", "<C-w>" .. key, terminal_normal .. "<C-w>" .. key, { remap = true })
+for _, key in ipairs({ "h", "j", "k", "l" }) do
+  local move = "<Cmd>wincmd " .. key .. "<CR>"
+  vim.keymap.set("t", "<C-w>" .. key, move)
+  vim.keymap.set("t", "<C-w><C-" .. key .. ">", move)
 end
 
 vim.keymap.set("n", "<C-q><C-w>", "<C-w><C-w>", { remap = true, desc = "panedit で分割を編集する" })
-vim.keymap.set("t", "<C-q><C-w>", terminal_normal .. "<C-w><C-w>", { remap = true, desc = "panedit で分割を編集する" })
+for _, key in ipairs({ "<C-w><C-w>", "<C-q><C-w>" }) do
+  vim.keymap.set("t", key, [[<C-\><C-n><C-w><C-w>]], { remap = true, desc = "panedit で分割を編集する" })
+end
+
+local group = vim.api.nvim_create_augroup("kyoh86.conf.terminal", { clear = true })
+-- Neovim leaves Terminal-mode before it replays a mouse click in the other window.
+local mouse_leave
+vim.keymap.set("t", "<LeftMouse>", function()
+  mouse_leave = vim.api.nvim_get_current_buf()
+  vim.schedule(function()
+    mouse_leave = nil
+  end)
+  return "<LeftMouse>"
+end, { expr = true })
+vim.api.nvim_create_autocmd("BufLeave", {
+  group = group,
+  pattern = "term://*",
+  callback = function(ev)
+    vim.b[ev.buf].terminal_input = vim.fn.mode() == "t" or mouse_leave == ev.buf
+    vim.cmd.stopinsert()
+  end,
+})
+vim.api.nvim_create_autocmd("BufEnter", {
+  group = group,
+  pattern = "term://*",
+  callback = function(ev)
+    if vim.b[ev.buf].terminal_input and not vim.b[ev.buf].terminal_exited then
+      vim.cmd.startinsert()
+    end
+  end,
+})
+vim.api.nvim_create_autocmd("TermClose", {
+  group = group,
+  callback = function(ev)
+    vim.b[ev.buf].terminal_exited = true
+  end,
+})
 
 vim.api.nvim_create_autocmd("TermOpen", {
-  group = vim.api.nvim_create_augroup("kyoh86.conf.terminal", { clear = true }),
+  group = group,
   pattern = "term://*",
   callback = function(ev)
     vim.bo[ev.buf].scrollback = 100000
