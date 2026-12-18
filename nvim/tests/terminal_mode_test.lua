@@ -1,4 +1,3 @@
-local api = vim.api
 local child = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless", "-u", "NONE", "-i", "NONE", "-n" }, { rpc = true })
 local function request(method, ...)
   return vim.rpcrequest(child, method, ...)
@@ -8,6 +7,11 @@ local function command(cmd)
 end
 local function input(keys)
   request("nvim_input", keys)
+end
+local function click(win)
+  local pos = request("nvim_win_get_position", win)
+  request("nvim_input_mouse", "left", "press", "", 0, pos[1], pos[2])
+  request("nvim_input_mouse", "left", "release", "", 0, pos[1], pos[2])
 end
 local function expect(win, mode)
   assert(
@@ -32,11 +36,9 @@ local ok, err = xpcall(function()
   input("<C-w>l")
   expect(right, "t")
 
-  local pos = request("nvim_win_get_position", left)
-  request("nvim_input_mouse", "left", "press", "", 0, pos[1], pos[2])
-  request("nvim_input_mouse", "left", "release", "", 0, pos[1], pos[2])
+  click(left)
   expect(left, "n")
-  input("<C-w>l")
+  click(right)
   expect(right, "t")
 
   input([[<C-\><C-n>]])
@@ -44,6 +46,10 @@ local ok, err = xpcall(function()
   input("<C-w>h")
   expect(left, "n")
   input("<C-w>l")
+  expect(right, "nt")
+  click(left)
+  expect(left, "n")
+  click(right)
   expect(right, "nt")
 
   command("tabnew")
