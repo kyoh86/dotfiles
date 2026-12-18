@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -eu
+
+# Guise passes its editor command followed by -- and the files to open.
+editor=("$@")
+last=$(( $# - 1 ))
+if (( $# < 2 )) || [[ ${editor[last-1]} != -- || ${editor[last]##*/} != COMMIT_EDITMSG ]]; then
+  exec "${editor[@]}"
+fi
+
+message=${editor[last]}
+git_message=$(git rev-parse --git-path COMMIT_EDITMSG 2>/dev/null) || exec "${editor[@]}"
+if [[ ! $message -ef $git_message ]]; then
+  exec "${editor[@]}"
+fi
+
+draft=$(mktemp "$(dirname -- "$message")/.nvim-commit.XXXXXXXX")
+flag=$draft.apply-on-close
+trap 'rm -f -- "$draft" "$flag"' EXIT
+cp -- "$message" "$draft"
+touch "$flag"
+editor[last]=$draft
+"${editor[@]}"
+
+# :Cancel clears the flag, even if :write saved the draft earlier.
+# Git receives a failing editor status, including with --allow-empty-message.
+[[ -f $flag ]] || exit 1
+cat -- "$draft" > "$message"

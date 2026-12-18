@@ -42,12 +42,11 @@ vim.g["guise#enable_headless"] = 1
 vim.opt.rtp:prepend(vim.env.TEST_CONFIG)
 vim.opt.rtp:prepend(vim.env.TEST_GUISE)
 vim.cmd.runtime("lua/kyoh86/conf/quitable.lua")
-for _, spec in ipairs(require("kyoh86.plug.others")) do
-  if spec[1] == "lambdalisue/vim-guise" then
-    spec.init()
-    spec.config()
-  end
-end
+vim.cmd.runtime("lua/kyoh86/conf/terminal.lua")
+local guise = require("kyoh86.plug.guise")
+guise.init()
+vim.cmd.runtime("plugin/guise.vim")
+guise.config()
 """)
     run("git", "init", "-q")
     run("git", "config", "user.name", "Guise test")
@@ -59,30 +58,77 @@ end
         expr("execute('terminal')")
         channel = int(expr("&channel"))
 
-        def commit(message):
-            done = tmp / "committed"
-            command = 'git commit --allow-empty && touch "$HOME/committed"'
-            expr(f"chansend({channel}, {json.dumps(command)} .. nr2char(13))")
-            wait_for(lambda: expr("expand('%:t') ==# 'COMMIT_EDITMSG' && &bufhidden ==# 'wipe'") == "1",
-                     "Git did not reach the parent's editor")
-            expr(f"setline(1, {json.dumps(message)})")
-            expr("execute('wq')")
-            wait_for(done.exists, "Git did not finish after :wq")
-            assert run("git", "log", "-1", "--format=%s") == message
-            done.unlink()
+        def layout():
+            return expr("string(map(gettabinfo(), {_, t -> winlayout(t.tabnr)}))")
 
+        def edit(cmd):
+            status.unlink(missing_ok=True)
+            shell = cmd + '; echo $? > "$HOME/git-status"'
+            expr(f"chansend({channel}, {json.dumps(shell)} .. nr2char(13))")
+            wait_for(lambda: expr("exists(':Apply') == 2 && &filetype ==# 'gitcommit' && &bufhidden ==# 'wipe'") == "1",
+                     "Git did not reach the commit editor")
+
+        def finish(action, success):
+            if action.startswith(":"):
+                expr(f"execute('{action[1:]}')")
+            else:
+                run("nvim", "--server", addr, "--remote-send", action)
+            wait_for(status.exists, "Git did not finish after " + action)
+            assert (status.read_text().strip() == "0") == success, action
+            assert not list((repo / ".git").glob(".nvim-commit.*"))
+
+        status = tmp / "git-status"
         original = expr("win_getid()")
-        commit("from built-in terminal")
+        initial = layout()
+        run("nvim", "--server", addr, "--remote-send", "i")
+        wait_for(lambda: expr("mode()") == "t", "terminal did not enter input mode")
+        edit("git commit --allow-empty")
+        expr('setline(1, "from built-in terminal")')
+        finish(":wq", True)
         assert expr("win_getid()") == original and expr("&buftype") == "terminal"
-        expr("execute('edit notes.txt | call setline(1, \"unsaved\")')")
-        commit("keep my work")
-        assert expr("win_getid()") == original
-        assert expr("expand('%:t') ==# 'notes.txt' && &modified && getline(1) ==# 'unsaved'") == "1"
-        assert expr("tabpagenr('$') == 1 && winnr('$') == 1") == "1"
+        assert layout() == initial
+        wait_for(lambda: expr("mode()") == "t", "returning from :wq lost terminal input")
+
+        expr("execute('tabnew notes.txt | vsplit other.txt')")
+        expr('setline(1, "unsaved")')
+        original = expr("win_getid()")
+        initial = layout()
+        edit("git commit --allow-empty")
+        expr('setline(1, "keep my work")')
+        finish(r"\a", True)
+        assert run("git", "log", "-1", "--format=%s") == "keep my work"
+        assert expr("win_getid()") == original and layout() == initial
+        assert expr("&modified && getline(1) ==# 'unsaved'") == "1"
+
+        (repo / "staged").write_text("keep staged\n")
+        run("git", "add", "staged")
+        head = run("git", "rev-parse", "HEAD")
+        index = run("git", "write-tree")
+        edit("git commit --amend --allow-empty-message")
+        expr('setline(1, "discard even after saving")')
+        expr("execute('write')")
+        finish(r"\c", False)
+        assert run("git", "rev-parse", "HEAD") == head and run("git", "write-tree") == index
+        assert expr("win_getid()") == original and layout() == initial
+        assert expr("&modified && getline(1) ==# 'unsaved'") == "1"
 
         expr("execute('write | edit .git/COMMIT_EDITMSG')")
-        commit("reuse open message")
-        assert expr("tabpagenr('$') == 1 && winnr('$') == 1 && bufname() ==# ''") == "1"
+        assert expr("exists(':Cancel')") == "0"
+        edit("git commit")
+        expr('setline(1, "preserve open message window")')
+        finish(":Apply", True)
+        assert run("git", "log", "-1", "--format=%s") == "preserve open message window"
+        assert expr("win_getid()") == original and layout() == initial
+        assert expr("expand('%:t') ==# 'COMMIT_EDITMSG' && !exists(':Apply')") == "1"
+
+        # A regular file with the same basename still goes through the normal editor.
+        shell = 'mkdir other && touch other/COMMIT_EDITMSG && $EDITOR other/COMMIT_EDITMSG && touch "$HOME/edited"'
+        expr(f"chansend({channel}, {json.dumps(shell)} .. nr2char(13))")
+        wait_for(lambda: expr("expand('%:p:h:t') ==# 'other' && &bufhidden ==# 'wipe'") == "1",
+                 "regular editor request did not open")
+        assert expr("exists(':Cancel')") == "0"
+        expr("execute('wq')")
+        wait_for((tmp / "edited").exists, "regular editor request did not finish")
     finally:
         parent.terminate()
         parent.wait(timeout=5)
@@ -91,4 +137,4 @@ end
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         check(Path(tmp))
-    print("PASS: terminal git commit finishes on :wq and returns to the parent editor")
+    print("PASS: commit apply, cancel and :wq preserve the editor layout and return Git's result")
