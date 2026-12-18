@@ -15,8 +15,9 @@ for _, mapping in ipairs({
   { "tx", "new", false, "端末を横分割で開く" },
   { "tv", "vnew", false, "端末を縦分割で開く" },
   { "t<Tab>", "tabnew", false, "端末を新しいタブで開く" },
-  { "tcx", "new", true, "ファイルのディレクトリで端末を横分割する" },
-  { "tcv", "vnew", true, "ファイルのディレクトリで端末を縦分割する" },
+  { "tfx", "new", true, "ファイルのディレクトリで端末を横分割する" },
+  { "tfv", "vnew", true, "ファイルのディレクトリで端末を縦分割する" },
+  { "tf<Tab>", "tabnew", true, "ファイルのディレクトリで端末を新しいタブに開く" },
 }) do
   vim.keymap.set("n", mapping[1], function()
     open_terminal(mapping[2], mapping[3])
@@ -34,9 +35,9 @@ vim.api.nvim_create_user_command("Codex", function(opts)
   vim.cmd.startinsert()
 end, { desc = "現在の作業ディレクトリで Codex を開く" })
 
-vim.keymap.set("n", "tCx", "<Cmd>Codex<CR>", { desc = "Codex を横分割で開く" })
-vim.keymap.set("n", "tCv", "<Cmd>vertical Codex<CR>", { desc = "Codex を縦分割で開く" })
-vim.keymap.set("n", "tC<Tab>", "<Cmd>tab Codex<CR>", { desc = "Codex を新しいタブで開く" })
+vim.keymap.set("n", "tax", "<Cmd>Codex<CR>", { desc = "Codex を横分割で開く" })
+vim.keymap.set("n", "tav", "<Cmd>vertical Codex<CR>", { desc = "Codex を縦分割で開く" })
+vim.keymap.set("n", "ta<Tab>", "<Cmd>tab Codex<CR>", { desc = "Codex を新しいタブで開く" })
 
 for _, key in ipairs({ "h", "j", "k", "l" }) do
   local move = "<Cmd>wincmd " .. key .. "<CR>"
