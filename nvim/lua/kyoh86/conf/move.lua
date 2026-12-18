@@ -1,3 +1,5 @@
+vim.keymap.set("n", "-", "<Plug>(nvim-dir-up)", { desc = "親ディレクトリを開く" })
+
 vim.keymap.set("n", "<leader>j9", "[(", { desc = "マッチしない開き括弧に移動する" })
 vim.keymap.set("n", "<leader>j0", "])", { desc = "マッチしない閉じ括弧に移動する" })
 
