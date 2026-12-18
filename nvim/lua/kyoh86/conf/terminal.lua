@@ -23,6 +23,21 @@ for _, mapping in ipairs({
   end, { desc = mapping[4] })
 end
 
+vim.api.nvim_create_user_command("Codex", function(opts)
+  if vim.fn.executable("codex") == 0 then
+    vim.notify("codex が PATH に見つかりません", vim.log.levels.ERROR)
+    return
+  end
+  local cwd = vim.fn.getcwd()
+  vim.cmd.new({ mods = opts.smods })
+  vim.fn.jobstart({ "codex" }, { term = true, cwd = cwd })
+  vim.cmd.startinsert()
+end, { desc = "現在の作業ディレクトリで Codex を開く" })
+
+vim.keymap.set("n", "tCx", "<Cmd>Codex<CR>", { desc = "Codex を横分割で開く" })
+vim.keymap.set("n", "tCv", "<Cmd>vertical Codex<CR>", { desc = "Codex を縦分割で開く" })
+vim.keymap.set("n", "tC<Tab>", "<Cmd>tab Codex<CR>", { desc = "Codex を新しいタブで開く" })
+
 for _, key in ipairs({ "h", "j", "k", "l" }) do
   local move = "<Cmd>wincmd " .. key .. "<CR>"
   vim.keymap.set("t", "<C-w>" .. key, move)
