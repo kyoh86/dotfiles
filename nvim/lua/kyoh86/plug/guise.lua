@@ -1,5 +1,37 @@
 local inherited_address = vim.env.GUISE_ADDRESS
 
+local commit_running = false
+local function git_commit()
+  if commit_running then
+    vim.notify("git commit は実行中です", vim.log.levels.WARN)
+    return
+  end
+  if not vim.env.GUISE_ADDRESS or not vim.env.EDITOR then
+    vim.notify("コミットメッセージを開けません。:checkhealth guise で接続を確認してください", vim.log.levels.ERROR)
+    return
+  end
+
+  local output = ""
+  local job = vim.fn.jobstart({ "git", "commit" }, {
+    -- The pre-commit hook needs a TTY and calls back into this editor.
+    pty = true,
+    cwd = vim.fn.getcwd(),
+    env = { GIT_EDITOR = vim.env.EDITOR, TERM = "dumb" },
+    stdout_buffered = true,
+    on_stdout = function(_, lines)
+      output = vim.trim(table.concat(lines, "\n"):gsub("\r\n", "\n"))
+    end,
+    on_exit = function(_, code)
+      commit_running = false
+      vim.notify(output ~= "" and output or ("git commit: exit " .. code), code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
+    end,
+  })
+  commit_running = job > 0
+  if not commit_running then
+    vim.notify("git commit を起動できませんでした", vim.log.levels.ERROR)
+  end
+end
+
 local function open_commit(draft, apply_flag)
   local origin = vim.api.nvim_get_current_win()
   vim.cmd("noswapfile tabedit " .. vim.fn.fnameescape(draft))
@@ -35,12 +67,14 @@ return {
     vim.g.guise_edit_opener = "GuiseEdit"
   end,
   config = function()
-    if not inherited_address and vim.env.GUISE_ADDRESS then
+    if vim.env.GUISE_ADDRESS and vim.env.GUISE_ADDRESS ~= inherited_address then
       local wrapper = assert(vim.api.nvim_get_runtime_file("scripts/guise-editor", false)[1])
       local prefix = wrapper:match("^[%w_./-]+$") and wrapper or vim.fn.shellescape(wrapper)
       vim.env.EDITOR = prefix .. " " .. vim.env.EDITOR
       vim.env.VISUAL = vim.env.EDITOR
     end
+    vim.api.nvim_create_user_command("GitCommit", git_commit, { desc = "ステージ済みの変更をコミットする" })
+    vim.keymap.set("n", "<leader>gcc", "<Cmd>GitCommit<CR>", { desc = "ステージ済みの変更をコミットする" })
     vim.api.nvim_create_user_command("GuiseEdit", function(opts)
       if opts.args:match("/%.nvim%-commit%.%w+$") then
         local flag = opts.args .. ".apply-on-close"

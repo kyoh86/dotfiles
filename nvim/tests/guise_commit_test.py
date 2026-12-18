@@ -1,4 +1,4 @@
-"""Exercise Git's editor wait in Neovim's built-in terminal."""
+"""Exercise Git's editor wait from :GitCommit and Neovim's built-in terminal."""
 import os
 from pathlib import Path
 import json
@@ -27,7 +27,7 @@ def check(tmp):
     repo.mkdir()
     addr = str(tmp / "nvim.sock")
     env = dict(HOME=str(tmp), PATH=os.environ["PATH"], SHELL="/bin/sh", TERM="xterm-256color",
-               XDG_RUNTIME_DIR=str(tmp), GIT_CONFIG_NOSYSTEM="1",
+               XDG_RUNTIME_DIR=str(tmp), GIT_CONFIG_NOSYSTEM="1", GUISE_ADDRESS="unix:" + str(tmp / "stale.sock"),
                TEST_CONFIG=str(NVIM_CONFIG), TEST_GUISE=str(GUISE))
 
     def run(*args):
@@ -55,11 +55,44 @@ guise.config()
                               cwd=repo, env=env, stdin=subprocess.DEVNULL)
     try:
         wait_for(lambda: Path(addr).exists() and expr("!empty($GUISE_ADDRESS)") == "1", "guise did not start")
-        expr("execute('terminal')")
-        channel = int(expr("&channel"))
 
         def layout():
             return expr("string(map(gettabinfo(), {_, t -> winlayout(t.tabnr)}))")
+
+        # Invoke from a window-local cwd while the editor's global cwd is outside Git.
+        expr("execute('cd .. | lcd work\\ tree')")
+        expr("execute('lua vim.notify = function(msg, level) vim.g.test_notice = {msg, level} end')")
+        initial = layout()
+        hook = repo / ".git/hooks/pre-commit"
+        hook.write_text('#!/bin/sh\ntest -t 2 || { echo "missing tty" >&2; exit 1; }\n'
+                        'test ! -f .git/decline || { echo "declined by hook" >&2; exit 1; }\n')
+        hook.chmod(0o755)
+        (repo / "direct").write_text("staged\n")
+        run("git", "add", "direct")
+        decline = repo / ".git/decline"
+        decline.touch()
+        run("nvim", "--server", addr, "--remote-send", r"\gcc")
+        wait_for(lambda: expr("get(g:, 'test_notice', []) ==# ['declined by hook', luaeval('vim.log.levels.ERROR')]") == "1",
+                 "GitCommit did not report the hook's rejection")
+        assert layout() == initial and run("git", "diff", "--cached", "--name-only") == "direct"
+        decline.unlink()
+
+        for action in ("Cancel", "Apply"):
+            expr("execute('unlet! g:test_notice | GitCommit')")
+            wait_for(lambda: expr("exists(':Apply')") == "2", "GitCommit did not reach Guise")
+            expr('setline(1, "from GitCommit")')
+            expr(f"execute('{action}')")
+            wait_for(lambda: expr("exists('g:test_notice')") == "1", "GitCommit did not report its result")
+            level = "INFO" if action == "Apply" else "ERROR"
+            assert expr(f"g:test_notice[1] == luaeval('vim.log.levels.{level}')") == "1"
+            assert layout() == initial
+            assert expr("""empty(filter(getbufinfo(), {_, b -> getbufvar(b.bufnr, '&buftype') ==# 'terminal'}))""") == "1"
+            if action == "Cancel":
+                assert run("git", "diff", "--cached", "--name-only") == "direct"
+        assert run("git", "log", "--format=%s") == "from GitCommit"
+        expr("execute('cd ' .. fnameescape(getcwd()))")
+        expr("execute('terminal')")
+        channel = int(expr("&channel"))
 
         def edit(cmd):
             status.unlink(missing_ok=True)
@@ -137,4 +170,4 @@ guise.config()
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         check(Path(tmp))
-    print("PASS: commit apply, cancel and :wq preserve the editor layout and return Git's result")
+    print("PASS: GitCommit runs hooks with a TTY, and commit apply, cancel and :wq preserve the editor layout")
