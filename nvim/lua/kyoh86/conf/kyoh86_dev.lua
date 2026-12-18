@@ -13,6 +13,9 @@ vim.api.nvim_create_autocmd("DirChanged", {
   group = group,
   pattern = "*",
   callback = function(ev)
+    if ev.match == "buffer" and vim.bo[ev.buf].filetype == "directory" then
+      return
+    end
     local path = ev.file
     vim.print(path)
     if vim.startswith(path, "/home/kyoh86/dev/gh/kyoh86/kyoh86.dev/") then

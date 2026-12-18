@@ -1,5 +1,22 @@
 vim.keymap.set("n", "-", "<Plug>(nvim-dir-up)", { desc = "親ディレクトリを開く" })
 
+vim.api.nvim_create_autocmd("User", {
+  group = vim.api.nvim_create_augroup("kyoh86.conf.directory", { clear = true }),
+  pattern = "DirReadPost",
+  -- dir.lua sets :bcd after rendering. Drop that override so the window's cwd applies.
+  callback = vim.schedule_wrap(function(ev)
+    local buf = ev.buf
+    if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].filetype == "directory" then
+      local path = vim.uv.fs_realpath(vim.api.nvim_buf_get_name(buf))
+      if vim.fn.getcwd(-1, -1, buf) == path then
+        vim.api.nvim_buf_call(buf, function()
+          vim.cmd("noautocmd bcd!")
+        end)
+      end
+    end
+  end),
+})
+
 vim.keymap.set("n", "<leader>j9", "[(", { desc = "マッチしない開き括弧に移動する" })
 vim.keymap.set("n", "<leader>j0", "])", { desc = "マッチしない閉じ括弧に移動する" })
 
