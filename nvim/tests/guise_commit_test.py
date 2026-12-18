@@ -1,4 +1,4 @@
-"""Exercise Git's editor wait from :GitCommit and Neovim's built-in terminal."""
+"""Exercise :Git commands and Git's editor wait in Neovim's built-in terminal."""
 import os
 from pathlib import Path
 import json
@@ -78,7 +78,8 @@ guise.config()
         decline.unlink()
 
         for action in ("Cancel", "Apply"):
-            expr("execute('unlet! g:test_notice | GitCommit')")
+            command = "GitCommit" if action == "Cancel" else "Git c"
+            expr(f"execute('unlet! g:test_notice | {command}')")
             wait_for(lambda: expr("exists(':Apply')") == "2", "GitCommit did not reach Guise")
             expr('setline(1, "from GitCommit")')
             expr(f"execute('{action}')")
@@ -90,6 +91,40 @@ guise.config()
             if action == "Cancel":
                 assert run("git", "diff", "--cached", "--name-only") == "direct"
         assert run("git", "log", "--format=%s") == "from GitCommit"
+
+        def git_command(subcommand, level):
+            expr(f"execute('unlet! g:test_notice | Git {subcommand}')")
+            wait_for(lambda: expr("exists('g:test_notice')") == "1", f"Git {subcommand} did not finish")
+            message = expr("g:test_notice[0]")
+            assert expr(f"g:test_notice[1] == luaeval('vim.log.levels.{level}')") == "1", message
+            assert layout() == initial
+            return message
+
+        assert expr("getcompletion('Git ', 'cmdline') ==# ['commit', 'pull', 'push']") == "1"
+        git_command("pu", "WARN")
+        git_command("pull", "ERROR")  # No upstream yet.
+        branch = run("git", "branch", "--show-current")
+        remote = str(tmp / "bare remote")
+        run("git", "init", "--bare", "-q", "-b", branch, remote)
+        run("git", "remote", "add", "origin", remote)
+        run("git", "config", f"branch.{branch}.remote", "origin")
+        run("git", "config", f"branch.{branch}.merge", f"refs/heads/{branch}")
+        git_command("pus", "INFO")
+        assert run("git", "-C", remote, "rev-parse", "HEAD") == run("git", "rev-parse", "HEAD")
+
+        peer = tmp / "peer"
+        run("git", "clone", "-q", remote, str(peer))
+        (peer / "direct").write_text("from upstream\n")
+        run("git", "-C", str(peer), "-c", "user.name=Peer", "-c", "user.email=peer@example.invalid",
+            "commit", "-qam", "upstream change")
+        run("git", "-C", str(peer), "push", "-q")
+        upstream = run("git", "-C", remote, "rev-parse", "HEAD")
+        assert "rejected" in git_command("push", "ERROR")
+        expr("execute('set autoread | edit direct')")
+        git_command("pul", "INFO")
+        assert run("git", "rev-parse", "HEAD") == upstream
+        assert expr("getline(1)") == "from upstream"
+
         expr("execute('cd ' .. fnameescape(getcwd()))")
         expr("execute('terminal')")
         channel = int(expr("&channel"))
@@ -170,4 +205,4 @@ guise.config()
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         check(Path(tmp))
-    print("PASS: GitCommit runs hooks with a TTY, and commit apply, cancel and :wq preserve the editor layout")
+    print("PASS: :Git commit, pull and push, completion, hook rejection and editor layout")
