@@ -63,8 +63,17 @@ vim.api.nvim_create_autocmd("BufEnter", {
 })
 vim.api.nvim_create_autocmd("TermClose", {
   group = group,
+  nested = true,
   callback = function(ev)
-    vim.b[ev.buf].terminal_exited = true
+    -- The default TermClose handler may already have wiped a successful shell.
+    if not vim.api.nvim_buf_is_loaded(ev.buf) then
+      return
+    end
+    if vim.b[ev.buf].terminal_shell and vim.v.event.status >= 0 then
+      vim.api.nvim_buf_delete(ev.buf, { force = true })
+    else
+      vim.b[ev.buf].terminal_exited = true
+    end
   end,
 })
 
@@ -72,6 +81,9 @@ vim.api.nvim_create_autocmd("TermOpen", {
   group = group,
   pattern = "term://*",
   callback = function(ev)
+    -- Identify a plain :terminal while its job is still attached.
+    local argv = vim.api.nvim_get_chan_info(vim.bo[ev.buf].channel).argv or {}
+    vim.b[ev.buf].terminal_shell = table.concat(argv, " ") == vim.o.shell
     vim.bo[ev.buf].scrollback = 100000
     vim.keymap.set("n", "<Up>", "[[", { buffer = ev.buf, remap = true, desc = "前のシェルプロンプトへ" })
     vim.keymap.set("n", "<Down>", "]]", { buffer = ev.buf, remap = true, desc = "次のシェルプロンプトへ" })
