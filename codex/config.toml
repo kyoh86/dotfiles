@@ -917,3 +917,9 @@ trust_level = "trusted"
 [marketplaces.openai-bundled]
 source_type = "local"
 source = "/home/kyoh86/.codex/.tmp/bundled-marketplaces/openai-bundled"
+
+[projects."github.com/kyoh86/cmdpal-wezterm"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/cmdpal-wezterm/.wt/main"]
+trust_level = "trusted"
