@@ -30,6 +30,18 @@ setup_codex_remote_control() {
   link_codex_path "${codex_config_home}/skills" "${codex_home}/skills"
   link_codex_path "${codex_config_home}/rules" "${codex_home}/rules"
 
+  if [[ ${1:-} == --systemd ]]; then
+    local unit=codex-remote.service
+    sudo install -m 0644 "$(dirname "$0")/../systemd/${unit}" "/etc/systemd/system/${unit}"
+    sudo systemctl daemon-reload
+    sudo systemctl enable "${unit}"
+    # An existing SSH session can own this socket until the next boot.
+    if ! "${HOME}/.local/bin/codex" app-server daemon version >/dev/null 2>&1; then
+      sudo systemctl start "${unit}"
+    fi
+    return
+  fi
+
   if command -v mise >/dev/null 2>&1 && mise which codex >/dev/null 2>&1; then
     codex_command=("$(command -v mise)" exec -- codex)
   elif [ -x "${HOME}/.local/bin/mise" ] && "${HOME}/.local/bin/mise" which codex >/dev/null 2>&1; then
@@ -45,4 +57,4 @@ setup_codex_remote_control() {
 }
 
 install_codex_standalone
-setup_codex_remote_control
+setup_codex_remote_control "$@"

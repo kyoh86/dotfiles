@@ -30,6 +30,12 @@ $ git -C $HOME/dev/gh/kyoh86/dotfiles worktree add $HOME/dev/gh/kyoh86/dotfiles/
 $ cd $HOME/dev/gh/kyoh86/dotfiles/.wt/main
 $ ./setup/ubuntu24
 
+### Codex Remote before Windows sign-in
+
+The Windows boot task keeps Ubuntu running with `wsl.exe -d Ubuntu -u kyoh86 --exec sleep infinity`. Ubuntu enables `codex-remote.service` under `multi-user.target` and starts the managed daemon as `kyoh86` before `ssh.service`. If an app-server is already running during setup, the service takes over on the next Ubuntu boot.
+
+After boot, check `systemctl status codex-remote.service` and `codex app-server daemon version`. The unit reports `active (exited)` after the launcher finishes. The version output for the running managed server includes `"backend":"pid"`. Startup errors are in `journalctl -b -u codex-remote.service`.
+
 ## 4. Link to hosts
 
 In Ubuntu:

@@ -1,0 +1,20 @@
+[Unit]
+Description=Start the managed Codex Remote daemon
+Wants=network-online.target
+After=network-online.target
+Before=ssh.service
+
+[Service]
+Type=oneshot
+User=kyoh86
+WorkingDirectory=~
+Environment=PATH=/home/kyoh86/.local/bin:/home/kyoh86/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/kyoh86/.local/bin/codex remote-control start
+ExecStop=/home/kyoh86/.local/bin/codex app-server daemon stop
+RemainAfterExit=yes
+TimeoutStartSec=60s
+Restart=on-failure
+RestartSec=15s
+
+[Install]
+WantedBy=multi-user.target
