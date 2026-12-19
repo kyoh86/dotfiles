@@ -68,6 +68,47 @@ local function check()
   assert(vim.api.nvim_buf_get_name(0) == file)
   vim.cmd.only()
 
+  local fixture = vim.fn.tempname()
+  local cwd = fixture .. "/other project"
+  vim.fn.mkdir(cwd, "p")
+  local page = { id = 3, result = { data = { { id = "chosen-id", name = vim.NIL, preview = "Agent\nfixture", cwd = cwd } } } }
+  vim.fn.writefile({ vim.json.encode(page) }, fixture .. "/page")
+  vim.fn.writefile({
+    "#!/bin/sh",
+    "set -eu",
+    'if [ "$1" = resume ]; then pwd > "$AGENTS_FIXTURE/cwd"; read -r cmd; exit 0; fi',
+    '[ "$1 $2" = "app-server --stdio" ]',
+    "read -r init",
+    [[echo '{"id":1,"result":{}}']],
+    "read -r initialized",
+    "read -r list",
+    [[echo '{"id":2,"result":{"data":[],"nextCursor":"page-two"}}']],
+    "read -r next_page",
+    [[case "$next_page" in *page-two*) cat "$AGENTS_FIXTURE/page";; *) exit 1;; esac]],
+    "read -r end",
+  }, fixture .. "/codex")
+  vim.fn.setfperm(fixture .. "/codex", "rwx------")
+  local path = vim.env.PATH
+  vim.env.PATH = fixture .. ":" .. path
+  vim.env.AGENTS_FIXTURE = fixture
+  for _, split in ipairs({ { "<C-s>", "col" }, { "<C-v>", "row" } }) do
+    interact(P.registry["codex-agents"].run, function(items)
+      assert(items[1].text:find("Agent fixture", 1, true) and items[1].cwd == cwd)
+    end, split[1])
+    assert(vim.fn.winlayout()[1] == split[2], split[1] .. " opened the wrong split")
+    local argv = vim.api.nvim_get_chan_info(vim.bo.channel).argv
+    assert(argv[2] == "resume" and argv[3] == "chosen-id", "wrong thread resumed")
+    assert(vim.wait(2000, function()
+      return vim.fn.getfsize(fixture .. "/cwd") > 0
+    end))
+    assert(vim.fn.readfile(fixture .. "/cwd")[1] == cwd, "thread started in the wrong directory")
+    vim.fn.delete(fixture .. "/cwd")
+    vim.cmd("bwipeout!")
+  end
+  vim.env.PATH = path
+  vim.env.AGENTS_FIXTURE = nil
+  vim.fn.delete(fixture, "rf")
+
   local chosen
   interact(function()
     P.start("Action", { { text = "one", id = 1 }, { text = "two", id = 2 } }, {

@@ -46,6 +46,7 @@ code action は Neovim 標準の実装を使い、選択UIのみ mini.pick に�
   <leader>fpl / fpw / fpr gogh project / worktree / remote repo
   <leader><leader>p      lazy.nvimプラグイン
   <leader>fap / fcs       AWS profile / Codex session
+  <leader>fca             Codex Agents（:Pick codex-agents）
   <leader>fdp / fdt       DocBase記事 / template
   <leader>fin / fib       Inkdrop note / book
   <leader>fit / fis       Inkdrop tag / status
@@ -55,6 +56,10 @@ code action は Neovim 標準の実装を使い、選択UIのみ mini.pick に�
   terminal の <C-x><C-r> または <C-x>r  同じ履歴選択を開く
 
 個別アクション ~
+
+  Codex Agents は作業ディレクトリをまたいでローカルの会話を更新順に表示する。
+  タイトルやパスで絞り込み、<C-s> で上下分割、<C-v> で左右分割、<C-t> で
+  新しいタブ、<CR> で現在のウインドウに開く。会話は元の作業ディレクトリで再開する。
 
   バッファ     <C-d> 閉じる（未保存は強制削除しない）
   ファイル履歴 <C-d> 履歴から削除

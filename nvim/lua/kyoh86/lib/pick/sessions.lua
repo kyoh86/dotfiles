@@ -136,6 +136,7 @@ end
 
 function M.setup()
   P.register("codex-session", "<leader>fcs", "Codex セッション", M.sessions)
+  P.register("codex-agents", "<leader>fca", "Codex Agents", require("kyoh86.lib.pick.codex_agents"))
 end
 
 return M
