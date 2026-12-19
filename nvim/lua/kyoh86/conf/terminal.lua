@@ -85,7 +85,8 @@ vim.api.nvim_create_autocmd("TermClose", {
     if not vim.api.nvim_buf_is_loaded(ev.buf) then
       return
     end
-    if vim.b[ev.buf].terminal_shell and vim.v.event.status >= 0 then
+    local status = vim.v.event.status
+    if (vim.b[ev.buf].terminal_shell and status >= 0) or (vim.b[ev.buf].terminal_codex and status == 0) then
       vim.api.nvim_buf_delete(ev.buf, { force = true })
     else
       vim.b[ev.buf].terminal_exited = true
@@ -97,9 +98,10 @@ vim.api.nvim_create_autocmd("TermOpen", {
   group = group,
   pattern = "term://*",
   callback = function(ev)
-    -- Identify a plain :terminal while its job is still attached.
+    -- TermClose may no longer have the job's argv.
     local argv = vim.api.nvim_get_chan_info(vim.bo[ev.buf].channel).argv or {}
     vim.b[ev.buf].terminal_shell = table.concat(argv, " ") == vim.o.shell
+    vim.b[ev.buf].terminal_codex = vim.fs.basename(argv[1] or "") == "codex" and (#argv == 1 or argv[2] == "resume")
     vim.bo[ev.buf].scrollback = 100000
     vim.keymap.set("n", "<Up>", "[[", { buffer = ev.buf, remap = true, desc = "前のシェルプロンプトへ" })
     vim.keymap.set("n", "<Down>", "]]", { buffer = ev.buf, remap = true, desc = "次のシェルプロンプトへ" })

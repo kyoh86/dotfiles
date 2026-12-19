@@ -1,3 +1,4 @@
+local bin_dir = vim.fn.tempname()
 local child = vim.fn.jobstart({ vim.v.progpath, "--embed", "--headless", "-u", "NONE", "-i", "NONE", "-n" }, { rpc = true })
 local function request(method, ...)
   return vim.rpcrequest(child, method, ...)
@@ -76,6 +77,46 @@ local ok, err = xpcall(function()
   assert(not request("nvim_win_is_valid", right), "successful shell exit left a dead split")
   assert(not request("nvim_exec2", "messages", { output = true }).output:find("Invalid buffer id", 1, true))
 
+  vim.fn.mkdir(bin_dir, "p")
+  local codex = bin_dir .. "/codex"
+  vim.fn.writefile({ "#!/bin/sh", "IFS= read -r cmd", '[ "$cmd" = /quit ] && exit 0', "echo codex-failed", "exit 7" }, codex)
+  assert(vim.fn.setfperm(codex, "rwx------") == 1)
+  request("nvim_exec_lua", "vim.env.PATH = ... .. ':' .. vim.env.PATH", { bin_dir })
+  for _, keys in ipairs({ "tax", "tav", "ta<Tab>" }) do
+    input(keys)
+    assert(
+      vim.wait(2000, function()
+        return request("nvim_get_mode").mode == "t"
+      end),
+      keys .. " did not enter terminal mode"
+    )
+    local win = request("nvim_get_current_win")
+    local buf = request("nvim_get_current_buf")
+    input("/quit<CR>")
+    expect(left, "n")
+    assert(not request("nvim_win_is_valid", win), keys .. " left a dead window")
+    assert(not request("nvim_buf_is_valid", buf), keys .. " left a dead buffer")
+  end
+
+  command("set runtimepath^=nvim")
+  command("vnew")
+  local resume_win = request("nvim_get_current_win")
+  command([[lua require("kyoh86.lib.pick").terminal({ "codex", "resume", "test-id" }, vim.fn.getcwd())]])
+  expect(resume_win, "t")
+  input("/quit<CR>")
+  expect(left, "n")
+  assert(not request("nvim_win_is_valid", resume_win), "resumed Codex left a dead window")
+
+  command("Codex")
+  input("fail<CR>")
+  assert(
+    vim.wait(2000, function()
+      return request("nvim_eval", "get(b:, 'terminal_exited', 0) && search('codex-failed', 'nw') > 0") == 1
+    end),
+    "failed Codex output was lost"
+  )
+  command("bwipeout!")
+
   command("vnew")
   command("autocmd TermClose * let g:test_exit_status = v:event.status")
   command("terminal echo inspect-me; exit 7")
@@ -85,5 +126,6 @@ local ok, err = xpcall(function()
   assert(request("nvim_eval", "&buftype ==# 'terminal' && search('inspect-me', 'nw') > 0") == 1, "command output was lost")
 end, debug.traceback)
 vim.fn.jobstop(child)
+vim.fn.delete(bin_dir, "rf")
 assert(ok, err)
-print("PASS: terminal modes survive focus changes, exited shells close, and command output remains available")
+print("PASS: terminal modes survive focus changes, exited shells and successful Codex sessions close, and command output remains available")
