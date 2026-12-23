@@ -3,8 +3,8 @@ update_on_startup = false
 sandbox_mode = "workspace-write"
 personality = "pragmatic"
 web_search = "cached"
-model = "gpt-6.2-astra"
-model_reasoning_effort = "xhigh"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 
 [features]
 shell_snapshot = true
@@ -914,12 +914,27 @@ trust_level = "trusted"
 [projects."/home/kyoh86/dev/gh/OpenWonderLabs/SwitchBotAPI/.wt/main/.github"]
 trust_level = "trusted"
 
-[marketplaces.openai-bundled]
-source_type = "local"
-source = "/home/kyoh86/.codex/.tmp/bundled-marketplaces/openai-bundled"
-
 [projects."github.com/kyoh86/cmdpal-wezterm"]
 trust_level = "trusted"
 
 [projects."/home/kyoh86/dev/gh/kyoh86/cmdpal-wezterm/.wt/main"]
 trust_level = "trusted"
+
+[projects."github.com/kyoh86/inkdrop-mcp-bridge"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/inkdrop-mcp-bridge/.wt/main"]
+trust_level = "trusted"
+
+[projects."github.com/kyoh86/atena-pdf"]
+trust_level = "trusted"
+
+[projects."/mnt/c/Users/kyoh86/.config"]
+trust_level = "trusted"
+
+[projects."/mnt/c/users/kyoh86/.config"]
+trust_level = "trusted"
+
+[marketplaces.openai-bundled]
+source_type = "local"
+source = "/home/kyoh86/.codex/.tmp/bundled-marketplaces/openai-bundled"
