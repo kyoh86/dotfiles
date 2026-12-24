@@ -71,6 +71,18 @@ local function check()
   end)
   assert(git({ "diff", "--cached", "--name-only" }) == "")
 
+  git({ "mv", filename, "renamed" })
+  G.status()
+  wait_for(function()
+    return captured.items and captured.items[1].renamed_from ~= nil
+  end)
+  unstage.run(captured.items)
+  wait_for(function()
+    return captured.items and captured.items[1].renamed_from == nil
+  end)
+  assert(git({ "diff", "--cached", "--name-only" }) == "")
+  assert(vim.fn.filereadable(root .. "/renamed") == 1)
+
   G.files("HEAD")
   wait_for(function()
     return captured.items ~= nil

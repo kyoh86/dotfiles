@@ -25,7 +25,11 @@ function M.status()
     local parts, items, index = vim.split(text, "\0", { plain = true, trimempty = true }), {}, 1
     while index <= #parts do
       local status, path = parts[index]:sub(1, 2), parts[index]:sub(4)
-      items[#items + 1] = { text = status .. " " .. path, path = cwd .. "/" .. path, status = status }
+      local item = { text = status .. " " .. path, path = cwd .. "/" .. path, status = status }
+      if status:sub(1, 1) == "R" then
+        item.renamed_from = cwd .. "/" .. parts[index + 1]
+      end
+      items[#items + 1] = item
       index = index + (status:find("[RC]") and 2 or 1)
     end
     return items
@@ -64,6 +68,9 @@ function M.status()
           local args = { "reset", "--" }
           for _, item in ipairs(items) do
             args[#args + 1] = item.path
+            if item.renamed_from then
+              args[#args + 1] = item.renamed_from
+            end
           end
           git(args, M.status)
         end,
