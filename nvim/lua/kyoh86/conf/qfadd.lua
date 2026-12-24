@@ -1,9 +1,9 @@
 vim.o.chistory = 100
 
 local function get_focused_qfitem(line1, line2)
-  return { vim.tbl_map(function(item)
-    return vim.tbl_extend("force", item, { nr = "$" })
-  end, unpack(vim.fn.getqflist(), line1, line2)) }
+  local is_location_list = vim.fn.getwininfo(vim.api.nvim_get_current_win())[1].loclist == 1
+  local items = is_location_list and vim.fn.getloclist(0) or vim.fn.getqflist()
+  return vim.list_slice(items, line1, line2)
 end
 
 local function get_focused_lineitem(line1, line2)
@@ -21,7 +21,7 @@ end
 -- Get the focused location items
 local function get_focused_location(line1, line2)
   if vim.bo.buftype == "quickfix" then
-    return get_focused_qfitem()
+    return get_focused_qfitem(line1, line2)
   elseif vim.bo.buftype == "" then
     return get_focused_lineitem(line1, line2)
   end
@@ -60,4 +60,5 @@ vim.api.nvim_create_user_command("QfAdd", function(opts)
   end
 end, { force = true, range = true, nargs = "*" })
 vim.keymap.set({ "!a" }, "Qfadd", "<cmd>QfAdd<cr>", { remap = false, desc = "Quickfixにカーソル位置を追加する" })
-vim.keymap.set({ "n", "v" }, "<leader>qa", "<cmd>QfAdd<cr>", { remap = false, desc = "Quickfixにカーソル位置を追加する" })
+vim.keymap.set("n", "<leader>qa", "<cmd>QfAdd<cr>", { desc = "Quickfixにカーソル位置を追加する" })
+vim.keymap.set("x", "<leader>qa", ":QfAdd<cr>", { desc = "Quickfixに選択範囲を追加する" })
