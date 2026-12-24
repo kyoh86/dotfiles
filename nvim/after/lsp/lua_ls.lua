@@ -76,16 +76,8 @@ local config = {
         table.insert(paths, plugin_dir)
       end
     end
-    vim.lsp.config(
-      "lua_ls",
-      vim.tbl_deep_extend("force", client.config.settings or {}, {
-        Lua = {
-          workspace = {
-            library = paths,
-          },
-        },
-      })
-    )
+    client.settings = vim.tbl_deep_extend("force", client.settings, { Lua = { workspace = { library = paths } } })
+    client:notify("workspace/didChangeConfiguration", { settings = client.settings })
   end,
 }
 return config
