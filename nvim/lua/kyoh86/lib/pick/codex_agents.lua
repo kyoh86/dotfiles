@@ -54,10 +54,11 @@ local function list_threads(update)
           cwd = thread.cwd,
         }
       end
-      update(vim.list_slice(items))
       if type(reply.result.nextCursor) == "string" then
         page(reply.result.nextCursor)
       else
+        -- Replacing selectable items resets mini.pick's cursor and marks.
+        update(items)
         stop()
       end
     end

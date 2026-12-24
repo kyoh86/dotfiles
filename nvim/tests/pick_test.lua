@@ -82,7 +82,8 @@ local function check()
     [[echo '{"id":1,"result":{}}']],
     "read -r initialized",
     "read -r list",
-    [[echo '{"id":2,"result":{"data":[],"nextCursor":"page-two"}}']],
+    [[echo '{"id":2,"result":{"data":[{"id":"first-id","name":"First","cwd":"/tmp"}],"nextCursor":"page-two"}}']],
+    "sleep 0.1",
     "read -r next_page",
     [[case "$next_page" in *page-two*) cat "$AGENTS_FIXTURE/page";; *) exit 1;; esac]],
     "read -r end",
@@ -93,8 +94,9 @@ local function check()
   vim.env.AGENTS_FIXTURE = fixture
   for _, split in ipairs({ { "<C-s>", "col" }, { "<C-v>", "row" } }) do
     interact(P.registry["codex-agents"].run, function(items)
-      assert(items[1].text:find("Agent fixture", 1, true) and items[1].cwd == cwd)
-    end, split[1])
+      assert(#items == 2 and items[1].id == "first-id")
+      assert(items[2].text:find("Agent fixture", 1, true) and items[2].cwd == cwd)
+    end, "<C-n><C-x>" .. split[1])
     assert(vim.fn.winlayout()[1] == split[2], split[1] .. " opened the wrong split")
     local argv = vim.api.nvim_get_chan_info(vim.bo.channel).argv
     assert(argv[2] == "resume" and argv[3] == "chosen-id", "wrong thread resumed")
