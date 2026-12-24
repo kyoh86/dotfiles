@@ -5,6 +5,7 @@ local temp = vim.fn.tempname()
 
 local function check()
   local requests, writes = {}, {}
+  local issue_body = "Body"
   P.command = function(argv, opts, done)
     requests[#requests + 1] = { argv = argv, opts = opts }
     local number = tonumber(argv[4]:match("%d+$"))
@@ -13,7 +14,7 @@ local function check()
       title = "Test Issue",
       url = repo .. number,
       state = "OPEN",
-      body = "Body",
+      body = issue_body,
       comments = {
         { author = { login = "user" }, createdAt = "2026-10-01", url = repo .. number .. "#issuecomment-42", body = "Comment" },
       },
@@ -90,11 +91,16 @@ local function check()
   assert(vim.json.decode(writes[#writes].opts.stdin).body == "Updated comment")
 
   vim.api.nvim_set_current_buf(viewer)
+  issue_body = "Externally updated body"
   map("<leader>c")
   vim.api.nvim_set_current_line("New comment")
   vim.cmd.write()
   assert(writes[#writes].argv[3] == "comment" and writes[#writes].opts.stdin == "New comment")
 
+  vim.api.nvim_set_current_buf(viewer)
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  map("<leader>e")
+  assert(vim.api.nvim_get_current_line() == issue_body)
   local root = temp .. "/zenn"
   vim.fn.mkdir(root .. "/articles", "p")
   vim.fn.writefile({ '{"devDependencies":{"zenn-cli":"*"}}' }, root .. "/package.json")

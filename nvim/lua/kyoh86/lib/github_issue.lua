@@ -63,6 +63,13 @@ end
 local function editor(name, initial, command, opener, refresh, is_new_comment)
   local existing = vim.fn.bufnr(name)
   if existing ~= -1 and vim.api.nvim_buf_is_loaded(existing) then
+    if not is_new_comment and not vim.bo[existing].modified then
+      local lines = P.content(initial)
+      if not vim.deep_equal(vim.api.nvim_buf_get_lines(existing, 0, -1, false), lines) then
+        vim.api.nvim_buf_set_lines(existing, 0, -1, false, lines)
+        vim.bo[existing].modified = false
+      end
+    end
     return show(existing, opener)
   end
   if existing ~= -1 then
@@ -141,7 +148,8 @@ function M.open(target, opener)
     local function refresh()
       fetch({ url = data.url }, function(updated)
         if vim.api.nvim_buf_is_loaded(buf) then
-          sections = render(buf, updated)
+          data = updated
+          sections = render(buf, data)
         end
       end)
     end
