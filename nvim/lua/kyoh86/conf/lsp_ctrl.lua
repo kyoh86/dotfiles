@@ -1,30 +1,16 @@
-local function restart_all_clients()
-  local names = {}
-  for _, x in ipairs(vim.lsp.get_clients()) do
-    x:stop()
-    table.insert(names, x.name)
+vim.api.nvim_create_user_command("LspRestart", function(opts)
+  local names = opts.fargs
+  if #names == 0 then
+    -- Native :lsp restart without names only targets the current buffer.
+    local seen = {}
+    for _, client in ipairs(vim.lsp.get_clients()) do
+      if not seen[client.name] then
+        seen[client.name] = true
+        table.insert(names, client.name)
+      end
+    end
   end
-  for _, name in ipairs(names) do
-    vim.lsp.enable(name, true)
+  if #names > 0 then
+    vim.cmd.lsp({ args = vim.list_extend({ "restart" }, names) })
   end
-end
-
-local function restart_client(name)
-  for _, x in ipairs(vim.lsp.get_clients({ name = name })) do
-    x:stop()
-  end
-  vim.lsp.enable(name, true)
-end
-
-vim.api.nvim_create_user_command("LspRestart", function(arg)
-  if tonumber(arg.nargs) == 0 then
-    restart_all_clients()
-    return
-  end
-
-  for _, name in ipairs(arg.fargs) do
-    restart_client(name)
-  end
-end, {
-  nargs = "*",
-})
+end, { nargs = "*" })
