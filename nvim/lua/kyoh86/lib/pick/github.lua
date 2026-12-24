@@ -113,6 +113,62 @@ function M.issues(opts)
   })
 end
 
+local function notification_item(thread)
+  local repo, subject = thread.repository, thread.subject
+  local api_url = type(subject.url) == "string" and subject.url or nil
+  local number = api_url and api_url:match("/(%d+)$")
+  local route = ({ Issue = "issues", PullRequest = "pull" })[subject.type]
+  local label = repo.full_name
+  local item = { updated = thread.updated_at }
+  if route and number then
+    label = label .. "#" .. number
+    item.url = repo.html_url .. "/" .. route .. "/" .. number
+    item.kind = subject.type == "Issue" and "issue" or "pr"
+  else
+    local origin = repo.html_url:match("^https?://[^/]+")
+    item.url = origin .. "/notifications?query=repo%3A" .. repo.full_name
+    item.api_url = api_url
+  end
+  item.text = ("%s [%s · %s] %s"):format(label, subject.type, thread.reason, subject.title)
+  return item
+end
+
+local function browse_notification(item)
+  if not item.api_url then
+    return P.browse(item)
+  end
+  -- Releases and other subjects expose their browser URL on the resource itself.
+  P.command({ "gh", "api", item.api_url, "--jq", ".html_url // empty" }, {
+    on_error = function()
+      P.browse(item)
+    end,
+  }, function(text)
+    local url = vim.trim(text)
+    P.browse(url ~= "" and { url = url } or item)
+  end)
+end
+
+local function notifications()
+  P.cli("GitHub Notifications (unread)", { "gh", "api", "notifications?per_page=100", "--paginate", "--slurp" }, function(text)
+    local items = {}
+    for _, page in ipairs(P.json(text)) do
+      vim.list_extend(items, vim.tbl_map(notification_item, page))
+    end
+    return items
+  end, {
+    choose = function(item)
+      if item.kind == "issue" then
+        return require("kyoh86.lib.github_issue").open(item)
+      end
+      browse_notification(item)
+    end,
+    preview = function(buf, item)
+      P.preview(buf, { item.text, item.updated, item.url })
+    end,
+    actions = { { name = "ブラウザで開く", key = "<C-b>", run = P.each(browse_notification) } },
+  })
+end
+
 function M.repos(query)
   if not query then
     return vim.ui.input({ prompt = "GitHub repository query: " }, function(value)
@@ -138,6 +194,7 @@ local function search(kind)
 end
 
 function M.setup()
+  P.register("github-notifications", "<leader>fghn", "GitHub Notifications", notifications)
   P.register("github-repo-issues", "<leader>fghi", "GitHub Issues", function(opts)
     M.issues(opts)
   end)
@@ -160,7 +217,7 @@ function M.setup()
   end)
   P.register("github", "<leader>fgh", "GitHub", function()
     local items = {}
-    for _, name in ipairs({ "github-repo-issues", "github-pulls", "github-my-issues", "github-my-pulls", "github-search-issues", "github-search-pulls", "github-repos" }) do
+    for _, name in ipairs({ "github-repo-issues", "github-pulls", "github-my-issues", "github-my-pulls", "github-search-issues", "github-search-pulls", "github-repos", "github-notifications" }) do
       items[#items + 1] = { text = name, run = P.registry[name].run }
     end
     P.start("GitHub", items, {

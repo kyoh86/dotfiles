@@ -9,6 +9,15 @@ local function check()
   require("mini.pick").setup()
   P.setup()
   local captured, commands = {}, {}
+  local repo = { full_name = "owner/repo", html_url = "https://example.test/owner/repo" }
+  local api = "https://example.test/api/v3/repos/owner/repo/"
+  local function thread(kind, path, reason)
+    return { repository = repo, subject = { type = kind, title = "Fixture", url = path and api .. path or vim.NIL }, reason = reason, updated_at = "2026-10-18T00:00:00Z" }
+  end
+  local notification_pages = {
+    { thread("Issue", "issues/3", "mention"), thread("PullRequest", "pulls/4", "review_requested") },
+    { thread("Release", "releases/5", "subscribed"), thread("CheckSuite", nil, "ci_activity") },
+  }
   P.start = function(name, items, opts)
     captured = { name = name, opts = opts or {} }
     if type(items) == "function" then
@@ -33,7 +42,13 @@ local function check()
         text = vim.json.encode({ fullPath = "/tmp/repo", path = "github.com/owner/repo", host = "github.com", owner = "owner", name = "repo" }) .. "\n"
       end
     elseif argv[1] == "gh" then
-      if vim.list_contains(argv, "repos") then
+      if argv[2] == "api" and argv[3] == "notifications?per_page=100" then
+        assert(vim.list_contains(argv, "--paginate") and vim.list_contains(argv, "--slurp"))
+        text = vim.json.encode(notification_pages)
+      elseif argv[2] == "api" then
+        assert(argv[3] == api .. "releases/5")
+        text = repo.html_url .. "/releases/tag/v1\n"
+      elseif vim.list_contains(argv, "repos") then
         text = vim.json.encode({ { fullName = "owner/repo", description = vim.NIL, url = "https://github.com/owner/repo" } })
       else
         text = vim.json.encode({ { number = 1, title = "Fixture", url = "https://github.com/owner/repo/issues/1", state = "open", body = vim.NIL } })
@@ -85,6 +100,7 @@ local function check()
     "github-search-issues",
     "github-search-pulls",
     "github-repos",
+    "github-notifications",
     "docbase_posts",
     "docbase_templates",
     "inkdrop_note",
@@ -110,6 +126,31 @@ local function check()
     end
     if name == "git-status" then
       assert(#captured.items == 2 and captured.items[1].path:match("new name.txt$"), "rename parsing consumed another status entry")
+    elseif name == "github-notifications" then
+      assert(#captured.items == 4)
+      local issue, pr, release, check = unpack(captured.items)
+      assert(issue.text == "owner/repo#3 [Issue · mention] Fixture")
+      local viewer = require("kyoh86.lib.github_issue")
+      local original_open, original_browse = viewer.open, P.browse
+      local opened, browsed
+      viewer.open = function(item)
+        opened = item.url
+      end
+      P.browse = function(item)
+        browsed = item.url
+      end
+      captured.opts.choose(issue)
+      assert(opened == repo.html_url .. "/issues/3")
+      captured.opts.choose(pr)
+      assert(browsed == repo.html_url .. "/pull/4")
+      captured.opts.choose(release)
+      assert(browsed == repo.html_url .. "/releases/tag/v1")
+      captured.opts.choose(check)
+      assert(browsed == "https://example.test/notifications?query=repo%3Aowner/repo")
+      viewer.open, P.browse = original_open, original_browse
+      notification_pages = { {} }
+      P.registry[name].run({})
+      assert(#captured.items == 0, "empty inbox should produce zero candidates")
     elseif name == "gogh-project" then
       assert(captured.items[1].path == "/tmp/repo", "single-object NDJSON must work")
     elseif name == "docbase_templates" then
