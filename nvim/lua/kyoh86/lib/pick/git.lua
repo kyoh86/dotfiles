@@ -151,7 +151,7 @@ function M.log(ref)
         name = "fixup commit",
         key = "<C-f>",
         run = function(items)
-          git({ "commit", "--fixup=" .. items[1].hash })
+          require("kyoh86.lib.git_job")("commit", { "--fixup=" .. items[1].hash }, root())
         end,
       },
       {

@@ -92,6 +92,25 @@ guise.config()
                 assert run("git", "diff", "--cached", "--name-only") == "direct"
         assert run("git", "log", "--format=%s") == "from GitCommit"
 
+        target = run("git", "rev-parse", "HEAD")
+        (repo / "fixup").write_text("change\n")
+        run("git", "add", "fixup")
+        choose_fixup = (
+            "lua require('kyoh86.lib.pick').cli = function(_, _, _, opts) "
+            "for _, action in ipairs(opts.actions) do if action.key == '<C-f>' then "
+            "action.run({{hash='%s'}}) end end end" % target
+        )
+        expr("execute(" + json.dumps(choose_fixup) + ")")
+        for reject in (True, False):
+            if reject:
+                decline.touch()
+            else:
+                decline.unlink()
+            expr("""execute("unlet! g:test_notice | lua require('kyoh86.lib.pick.git').log()")""")
+            wait_for(lambda: expr("exists('g:test_notice')") == "1", "fixup did not finish")
+            assert (run("git", "rev-parse", "HEAD") == target) == reject
+        assert run("git", "log", "-1", "--format=%s") == "fixup! from GitCommit"
+
         def git_command(subcommand, level):
             expr(f"execute('unlet! g:test_notice | Git {subcommand}')")
             wait_for(lambda: expr("exists('g:test_notice')") == "1", f"Git {subcommand} did not finish")
