@@ -1,3 +1,7 @@
+local ffi = require("ffi")
+ffi.cdef("int flock(int fd, int operation);")
+local LOCK_EX = 2 -- flock(2), Linux and macOS
+
 local Cache = {}
 Cache.__index = Cache
 
@@ -10,19 +14,21 @@ function Cache.new(file)
     waiters = {},
     filepath = file,
   }, Cache)
-  self:load() -- Load existing data from the file during initialization.
+  self.store = self:read()
   return self
 end
 
 function Cache:set(key, value)
-  self.store[key] = value
+  self:persist(key, value)
   if self.waiters[key] then
-    for _, waiter in ipairs(self.waiters[key]) do
-      waiter(value)
-    end
+    local waiters = self.waiters[key]
     self.waiters[key] = nil
+    for _, waiter in ipairs(waiters) do
+      waiter(value, function()
+        self:del(key)
+      end)
+    end
   end
-  self:serialize() -- Save the data to the file when the value set.
 end
 
 --- Retrieve a cached value. If the value is not yet available, the callback
@@ -32,7 +38,7 @@ end
 --- @param key string The key associated with the cached value.
 --- @param callback fun(value: string, fail: fun()) Called when the value is available. `value` is the cached data, and `fail()` removes the key from the cache if invalid.
 function Cache:get(key, callback)
-  if self.store[key] then
+  if self.store[key] ~= nil then
     callback(self.store[key], function()
       self:del(key)
     end)
@@ -77,9 +83,8 @@ end
 --- Remove the value associated with the specified key.
 --- After removal, the updated store is persisted to the file.
 function Cache:del(key)
-  self.store[key] = nil
+  self:persist(key, nil)
   self.waiters[key] = nil
-  self:serialize() -- Persist the updated data to the file after deletion.
 end
 
 --- Iterate over all stored values in the cache.
@@ -90,47 +95,68 @@ end
 --- Clear all stored values, making the cache empty.
 --- The change is then persisted to the file.
 function Cache:clear()
-  self.store = {}
+  self:persist(nil, nil)
   self.waiters = {}
-  self:serialize() -- Persist the now-empty store to the file.
 end
 
---- Serialize the current store and write it to the file in JSON format.
---- If the file does not exist, it will be created.
-function Cache:serialize()
-  local data = vim.json.encode(self.store)
-  local FILE_MODE = 438 -- equivalent to octal 0666 permissions
-  vim.fn.mkdir(vim.fs.dirname(self.filepath), "p")
-  local file = vim.uv.fs_open(self.filepath, "w", FILE_MODE)
-  if file ~= nil then
-    vim.uv.fs_write(file, data, -1)
-    vim.uv.fs_close(file)
-  else
-    error("Failed to open cached file: " .. self.filepath)
-  end
-end
-
---- Load previously stored values from the file into the cache.
---- If the file is missing, empty, or invalid, the store defaults to an empty table.
-function Cache:load()
-  local FILE_MODE = 438 -- equivalent to octal 0666 permissions
-  local file = vim.uv.fs_open(self.filepath, "r", FILE_MODE)
-  if file ~= nil then
-    local stat = vim.uv.fs_fstat(file)
-    if stat ~= nil then
-      local content = vim.uv.fs_read(file, stat.size, 0)
-      if content ~= nil then
-        self.store = vim.json.decode(content) or {}
-      else
-        self.store = {}
-      end
-    else
-      self.store = {}
+function Cache:read()
+  local fd, err, code = vim.uv.fs_open(self.filepath, "r", 0)
+  if not fd then
+    if code == "ENOENT" then
+      return {}
     end
-    vim.uv.fs_close(file)
-  else
-    self.store = {}
+    error(err, 0)
   end
+  local ok, contents = pcall(function()
+    local stat = assert(vim.uv.fs_fstat(fd))
+    return assert(vim.uv.fs_read(fd, stat.size, 0))
+  end)
+  assert(vim.uv.fs_close(fd))
+  assert(ok, contents)
+  local valid, values = pcall(vim.json.decode, contents)
+  if valid and type(values) == "table" and not vim.islist(values) then
+    return values
+  end
+  return {}
+end
+
+-- Keep a stable lock inode across renames. Closing the fd (including on process
+-- exit) releases the kernel lock without leaving other editors locked out.
+function Cache:persist(key, value)
+  vim.fn.mkdir(vim.fs.dirname(self.filepath), "p")
+  local lock = assert(vim.uv.fs_open(self.filepath .. ".lock", "a", 384))
+  local fd, tmp
+  local ok, err = pcall(function()
+    while ffi.C.flock(lock, LOCK_EX) ~= 0 do
+      local errno = ffi.errno()
+      if errno ~= 4 then -- EINTR
+        error("Cannot lock " .. self.filepath .. " (errno " .. errno .. ")")
+      end
+    end
+    local store = vim.empty_dict()
+    if key then
+      store = self:read()
+      store[key] = value
+    end
+    local bytes = vim.json.encode(store)
+    local temporary, name = vim.uv.fs_mkstemp(self.filepath .. ".XXXXXX")
+    assert(temporary, name)
+    fd, tmp = temporary, name
+    assert(vim.uv.fs_write(fd, bytes, 0) == #bytes, "Incomplete cache write")
+    assert(vim.uv.fs_close(fd))
+    fd = nil
+    assert(vim.uv.fs_rename(tmp, self.filepath))
+    tmp = nil
+    self.store = store
+  end)
+  if fd then
+    vim.uv.fs_close(fd)
+  end
+  if tmp then
+    vim.uv.fs_unlink(tmp)
+  end
+  assert(vim.uv.fs_close(lock))
+  assert(ok, err)
 end
 
 return Cache
