@@ -37,6 +37,10 @@ approval_mode = "approve"
 [mcp_servers.nvim_mcp_proxy.tools.nvim_open_file]
 approval_mode = "approve"
 
+[mcp_servers.inkdrop_cli]
+command = "/home/kyoh86/.local/share/mise/installs/node/latest/bin/node"
+args = ["/home/kyoh86/dev/gh/kyoh86/inkdrop-mcp-bridge/.wt/main/worker/cli/main.mjs", "serve", "https://inkdrop.kyoh86.dev/mcp"]
+
 [notice.model_migrations]
 "gpt-5.2-codex" = "gpt-5.3-codex"
 "gpt-5.3-codex" = "gpt-5.4"
@@ -933,6 +937,18 @@ trust_level = "trusted"
 trust_level = "trusted"
 
 [projects."/mnt/c/users/kyoh86/.config"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/zenn-dev/.wt/main"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/ddu-source-inkdrop/.wt/main"]
+trust_level = "trusted"
+
+[projects."github.com/kyoh86/metsuke"]
+trust_level = "trusted"
+
+[projects."/home/kyoh86/dev/gh/kyoh86/metsuke/.wt/main"]
 trust_level = "trusted"
 
 [marketplaces.openai-bundled]
