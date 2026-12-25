@@ -83,7 +83,7 @@ vim.keymap.set({ "o", "x" }, [[a"]], [[2i"]], { remap = false })
 vim.keymap.set({ "o", "x" }, [[a`]], [[2i`]], { remap = false })
 
 --- Tabを閉じる
-vim.keymap.set("n", "<C-w><Tab>", "<cmd>tabclose<cr>", { remap = false, desc = "タブを閉じる" })
+vim.keymap.set({ "n", "t" }, "<C-w><Tab>", "<cmd>tabclose<cr>", { remap = false, desc = "タブを閉じる" })
 
 --- Quickfix
 vim.keymap.set("n", "<leader>qo", "<cmd>copen<cr><esc>", { remap = false, desc = "Quickfixを開く" })

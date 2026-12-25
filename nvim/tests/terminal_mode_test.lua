@@ -32,6 +32,22 @@ local ok, err = xpcall(function()
   command("terminal")
   input("i")
   expect(right, "t")
+  input("<C-w>H")
+  assert(
+    vim.wait(2000, function()
+      return request("nvim_win_get_position", right)[2] == 0
+    end),
+    "Ctrl-W H did not move the terminal to the far left"
+  )
+  expect(right, "t")
+  input("<C-w>L")
+  assert(
+    vim.wait(2000, function()
+      return request("nvim_win_get_position", right)[2] > 0
+    end),
+    "Ctrl-W L did not move the terminal back to the right"
+  )
+  expect(right, "t")
   input("<C-w>h")
   expect(left, "n")
   input("<C-w>l")
@@ -58,10 +74,29 @@ local ok, err = xpcall(function()
   command("terminal")
   input("i")
   expect(tab, "t")
-  command("tabprevious")
+  input("<C-w>gT")
   expect(right, "nt")
-  command("tabnext")
+  input("<C-w>gt")
   expect(tab, "t")
+  for _, only in ipairs({ "O", "o", "<C-o>" }) do
+    input("<C-w>v")
+    assert(
+      vim.wait(2000, function()
+        return #request("nvim_tabpage_list_wins", 0) == 2
+      end),
+      "Ctrl-W v did not split the terminal"
+    )
+    input("<C-w>p")
+    expect(tab, "t")
+    input("<C-w>" .. only)
+    assert(
+      vim.wait(2000, function()
+        return #request("nvim_tabpage_list_wins", 0) == 1
+      end),
+      "Ctrl-W " .. only .. " did not close the other window"
+    )
+    expect(tab, "t")
+  end
   command("tabprevious")
   expect(right, "nt")
 

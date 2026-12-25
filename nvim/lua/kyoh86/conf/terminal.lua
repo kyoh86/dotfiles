@@ -39,11 +39,24 @@ vim.keymap.set("n", "tax", "<Cmd>Codex<CR>", { desc = "Codex を横分割で開�
 vim.keymap.set("n", "tav", "<Cmd>vertical Codex<CR>", { desc = "Codex を縦分割で開く" })
 vim.keymap.set("n", "ta<Tab>", "<Cmd>tab Codex<CR>", { desc = "Codex を新しいタブで開く" })
 
-for _, key in ipairs({ "h", "j", "k", "l" }) do
-  local move = "<Cmd>wincmd " .. key .. "<CR>"
-  vim.keymap.set("t", "<C-w>" .. key, move)
-  vim.keymap.set("t", "<C-w><C-" .. key .. ">", move)
+-- Run window commands while still in Terminal-mode so BufLeave remembers it.
+-- Map complete chords to keep a standalone Ctrl-W available to the shell.
+local function map_wincmd(key, action)
+  action = action or key
+  vim.keymap.set("t", "<C-w>" .. key, function()
+    vim.cmd.wincmd(action)
+  end, { desc = "wincmd " .. action })
 end
+
+-- These commands accept either a plain or Ctrl-modified second key.
+for _, key in ipairs({ "h", "j", "k", "l", "p", "t", "b", "r", "x", "s", "v", "n", "q", "o", "z", "_" }) do
+  map_wincmd(key)
+  map_wincmd("<C-" .. key .. ">", key)
+end
+for _, key in ipairs({ "w", "W", "P", "H", "J", "K", "L", "T", "R", "S", "c", "+", "-", "<", ">", "=", "|", "gt", "gT" }) do
+  map_wincmd(key)
+end
+map_wincmd("O", "o")
 
 vim.keymap.set("n", "<C-q><C-w>", "<C-w><C-w>", { remap = true, desc = "panedit で分割を編集する" })
 for _, key in ipairs({ "<C-w><C-w>", "<C-q><C-w>" }) do
